@@ -38,6 +38,15 @@ service cloud.firestore {
         && isValidScore(scores.u10);
     }
 
+    function isValidIndicatorConfig(data) {
+      return data.keys().hasAll(['code', 'title', 'description', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'title', 'description', 'updatedAt'])
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 10
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && data.description is string && data.description.size() <= 400
+        && data.updatedAt is timestamp;
+    }
+
     function isValidQuestion(data) {
       return data.keys().hasAll(['question', 'options', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['question', 'options', 'createdAt', 'updatedAt'])
@@ -98,6 +107,18 @@ service cloud.firestore {
     // Connection check document
     match /test/{docId} {
       allow get: if docId == 'connection';
+    }
+
+    // Editable core indicator questions U1-U10
+    match /indicators/{indicatorKey} {
+      allow get: if isValidId(indicatorKey);
+      allow list: if request.query.limit != null && request.query.limit <= 20;
+      allow create, update: if isValidId(indicatorKey)
+        && indicatorKey in ['u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9', 'u10']
+        && isValidIndicatorConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(indicatorKey)
+        && indicatorKey in ['u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9', 'u10'];
     }
 
     // Dynamic questionnaire questions

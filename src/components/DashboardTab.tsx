@@ -21,6 +21,7 @@ import {
   LogIn,
   LogOut,
   Pencil,
+  Plus,
   Printer,
   RotateCcw,
   Search,
@@ -31,10 +32,11 @@ import {
 import {
   calculateIkmSummary,
   DEFAULT_SCHOOL_LOGO,
-  SURVEY_INDICATORS,
+  IndicatorMeta,
 } from '../constants/indicators';
 import {
   createSurveyResponse,
+  deleteSurveyQuestion,
   deleteSurveyResponse,
   saveSchoolLogo,
   updateSurveyResponse,
@@ -42,6 +44,7 @@ import {
 import {
   GeneralRating,
   IkmCategory,
+  IndicatorKey,
   IndicatorScores,
   RESPONDENT_STATUSES,
   RespondentStatus,
@@ -93,6 +96,7 @@ interface DashboardTabProps {
   onAdminLogout: () => void;
   responses: SurveyResponse[];
   responsesLoading: boolean;
+  indicators: IndicatorMeta[];
   questions: SurveyQuestion[];
   schoolLogo: string;
   onSchoolLogoChange: (nextLogo: string) => void;
@@ -171,6 +175,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   onAdminLogout,
   responses,
   responsesLoading,
+  indicators,
   questions,
   schoolLogo,
   onSchoolLogoChange,
@@ -188,7 +193,11 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
   const [editingItem, setEditingItem] = useState<SurveyResponse | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+
   const [isQuestionModalOpen, setIsQuestionModalOpen] = useState(false);
+  const [modalInitialTab, setModalInitialTab] = useState<'custom' | 'indicators'>('custom');
+  const [modalInitialInd, setModalInitialInd] = useState<IndicatorKey | null>(null);
+
   const [lastDeleted, setLastDeleted] = useState<SurveyResponse | null>(null);
   const [pdfPreview, setPdfPreview] = useState<GeneratedPdfResult | null>(null);
 
@@ -197,7 +206,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('Semua');
   const [classFilter, setClassFilter] = useState<string>('Semua');
 
-  const summary = useMemo(() => calculateIkmSummary(responses), [responses]);
+  const summary = useMemo(
+    () => calculateIkmSummary(responses, indicators),
+    [responses, indicators]
+  );
 
   const filteredResponses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -281,6 +293,18 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       year: 'numeric',
     });
 
+  const openAddCustomQuestionModal = () => {
+    setModalInitialInd(null);
+    setModalInitialTab('custom');
+    setIsQuestionModalOpen(true);
+  };
+
+  const openEditIndicatorModal = (key?: IndicatorKey) => {
+    setModalInitialInd(key ?? null);
+    setModalInitialTab('indicators');
+    setIsQuestionModalOpen(true);
+  };
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
@@ -336,7 +360,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       'Nama Responden',
       'Status',
       'Kelas',
-      ...SURVEY_INDICATORS.map((ind) => `${ind.code} (${ind.title})`),
+      ...indicators.map((ind) => `${ind.code} (${ind.title})`),
       ...questions.map((q, idx) => `P${idx + 1}: ${q.question}`),
       'Penilaian Umum',
       'Hal Memuaskan',
@@ -350,7 +374,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       r.nama,
       r.status,
       r.kelas,
-      ...SURVEY_INDICATORS.map((ind) => r.scores?.[ind.key] ?? 0),
+      ...indicators.map((ind) => r.scores?.[ind.key] ?? 0),
       ...questions.map((q) => r.customAnswers?.[q.id] ?? '-'),
       r.penilaian_umum,
       r.saran_puas,
@@ -437,6 +461,16 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       onShowToast("Data dihapus. Klik 'Undo Hapus' jika ingin mengembalikan.");
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menghapus data.';
+      onShowToast(msg, 'error');
+    }
+  };
+
+  const handleDeleteCustomQuestion = async (id: string) => {
+    try {
+      await deleteSurveyQuestion(id);
+      onShowToast('Soal kuesioner tambahan berhasil dihapus.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menghapus soal.';
       onShowToast(msg, 'error');
     }
   };
@@ -590,11 +624,20 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => setIsQuestionModalOpen(true)}
+            onClick={openAddCustomQuestionModal}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold hover:bg-blue-100 transition cursor-pointer whitespace-nowrap"
           >
             <ListPlus className="w-3.5 h-3.5" />
-            Tambah Pertanyaan Kuisioner
+            Tambah Soal Kuesioner
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openEditIndicatorModal()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-50 text-sky-900 border border-sky-200 text-xs font-bold hover:bg-sky-100 transition cursor-pointer whitespace-nowrap"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            Edit Soal Kuesioner
           </button>
 
           <button
@@ -738,23 +781,37 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </div>
       </div>
 
-      {/* Tabel Rincian 10 Indikator */}
+      {/* Tabel Rincian 10 Indikator + Tombol Edit Soal */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print-shadow-none">
-        <div className="p-4 border-b border-slate-100 bg-slate-50">
-          <h3 className="font-bold text-blue-950 text-sm">
-            Rincian Analisis 10 Indikator Pelayanan
-          </h3>
+        <div className="p-4 border-b border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-bold text-blue-950 text-sm">
+              Rincian Analisis 10 Indikator Pelayanan (Soal Kuesioner Utama)
+            </h3>
+            <p className="text-xs text-slate-500">
+              Klik tombol Edit untuk mengubah teks soal kuesioner U1–U10 sesuai kebutuhan sekolah.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => openEditIndicatorModal()}
+            className="no-print inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold hover:bg-blue-100 cursor-pointer"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            Edit Semua Soal U1–U10
+          </button>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-blue-900 text-white text-xs uppercase">
               <tr>
                 <th className="px-4 py-3 text-center">Kode</th>
-                <th className="px-4 py-3">Indikator Pelayanan</th>
+                <th className="px-4 py-3">Indikator / Soal Pelayanan</th>
                 <th className="px-4 py-3 text-center">Jawaban Valid</th>
                 <th className="px-4 py-3 text-center">Rata-rata</th>
                 <th className="px-4 py-3 text-center">Nilai IKM</th>
                 <th className="px-4 py-3 text-center">Kategori</th>
+                <th className="px-4 py-3 text-center no-print">Aksi</th>
               </tr>
             </thead>
             <tbody id="tabel-indikator" className="divide-y divide-slate-200">
@@ -778,6 +835,16 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   <td className={`px-4 py-2.5 text-center text-xs ${getCategoryTextClass(ind.category)}`}>
                     {ind.category}
                   </td>
+                  <td className="px-4 py-2.5 text-center no-print whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => openEditIndicatorModal(ind.key)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold hover:bg-blue-100 cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      Edit Soal
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -785,47 +852,76 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </div>
       </div>
 
-      {/* Ringkasan Pertanyaan Kuisioner Tambahan (jika ada) */}
-      {questions.length > 0 && (
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print-shadow-none">
-          <div className="p-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between gap-2">
-            <div>
-              <h3 className="font-bold text-blue-950 text-sm">
-                Rekap Pertanyaan Kuisioner Tambahan ({questions.length})
-              </h3>
-              <p className="text-xs text-slate-500">
-                Distribusi jawaban responden pada pertanyaan tambahan yang dibuat admin.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsQuestionModalOpen(true)}
-              className="no-print px-3 py-1.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold hover:bg-blue-100 cursor-pointer"
-            >
-              Kelola Soal
-            </button>
+      {/* Kelola Soal Kuesioner Tambahan (Selalu Tampil di Dashboard) */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print-shadow-none">
+        <div className="p-4 border-b border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-bold text-blue-950 text-sm">
+              Soal Kuesioner Tambahan ({questions.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Tambah, edit, atau hapus soal kuesioner tambahan beserta opsi jawabannya.
+            </p>
           </div>
-          <div className="divide-y divide-slate-200 p-4 space-y-3">
-            {questions.map((q, idx) => (
-              <div key={q.id} className="pt-3 first:pt-0 space-y-1.5">
-                <p className="text-xs sm:text-sm font-bold text-blue-950">
-                  P{idx + 1}. {q.question}
-                </p>
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
-                  {q.options.map((opt) => {
-                    const count = responses.filter((r) => r.customAnswers?.[q.id] === opt).length;
-                    return (
-                      <span key={opt} className="font-mono-tabular">
-                        {opt}: <strong className="text-blue-950">{count}</strong>
-                      </span>
-                    );
-                  })}
+          <button
+            type="button"
+            onClick={openAddCustomQuestionModal}
+            className="no-print inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg gold-gradient text-blue-950 text-xs font-extrabold hover:brightness-105 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Tambah Soal Baru
+          </button>
+        </div>
+        <div className="divide-y divide-slate-200 p-4 space-y-3">
+          {questions.length === 0 ? (
+            <p className="text-xs text-slate-400 py-2">
+              Belum ada soal kuesioner tambahan. Klik &ldquo;Tambah Soal Baru&rdquo; untuk
+              menambahkan pertanyaan khusus di luar 10 indikator utama.
+            </p>
+          ) : (
+            questions.map((q, idx) => (
+              <div
+                key={q.id}
+                className="pt-3 first:pt-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <p className="text-xs sm:text-sm font-bold text-blue-950">
+                    P{idx + 1}. {q.question}
+                  </p>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+                    {q.options.map((opt) => {
+                      const count = responses.filter((r) => r.customAnswers?.[q.id] === opt).length;
+                      return (
+                        <span key={opt} className="font-mono-tabular">
+                          {opt}: <strong className="text-blue-950">{count}</strong>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0 no-print">
+                  <button
+                    type="button"
+                    onClick={openAddCustomQuestionModal}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold hover:bg-blue-100 cursor-pointer"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCustomQuestion(q.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold hover:bg-rose-100 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Hapus
+                  </button>
                 </div>
               </div>
-            ))}
-          </div>
+            ))
+          )}
         </div>
-      )}
+      </div>
 
       {/* Tabel Data Nama Responden & Aksi (Edit, Hapus, Undo) */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print-shadow-none">
@@ -1054,10 +1150,13 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         Tahu/Tidak Pernah Mengalami&rdquo; dikecualikan dari perhitungan.
       </p>
 
-      {/* Modal Tambah & Kelola Pertanyaan Kuisioner */}
+      {/* Modal Tambah & Edit Soal Kuesioner */}
       <QuestionManagerModal
         isOpen={isQuestionModalOpen}
         questions={questions}
+        indicators={indicators}
+        initialEditIndicator={modalInitialInd}
+        initialTab={modalInitialTab}
         onClose={() => setIsQuestionModalOpen(false)}
         onShowToast={onShowToast}
       />

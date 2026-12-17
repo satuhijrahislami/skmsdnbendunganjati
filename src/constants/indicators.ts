@@ -95,13 +95,16 @@ export function classifyIkm(ikm: number, hasData = true): { category: IkmCategor
   return { category: 'Tidak Baik', grade: 'D' };
 }
 
-export function calculateIkmSummary(responses: SurveyResponse[]): IkmSummary {
+export function calculateIkmSummary(
+  responses: SurveyResponse[],
+  indicatorsList: IndicatorMeta[] = SURVEY_INDICATORS
+): IkmSummary {
   const totalResponses = responses.length;
 
   let grandScoreSum = 0;
   let grandValidCount = 0;
 
-  const indicators: IndicatorAnalysis[] = SURVEY_INDICATORS.map((ind) => {
+  const indicators: IndicatorAnalysis[] = indicatorsList.map((ind) => {
     let scoreSum = 0;
     let validCount = 0;
 

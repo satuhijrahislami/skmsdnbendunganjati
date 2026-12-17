@@ -17,10 +17,13 @@ import {
   DEFAULT_SCHOOL_LOGO,
   DEFAULT_SCHOOL_NAME,
   DEFAULT_SURVEY_TITLE,
+  IndicatorMeta,
+  SURVEY_INDICATORS,
 } from '../constants/indicators';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   GENERAL_RATINGS,
+  IndicatorKey,
   IndicatorScores,
   MAX_FEEDBACK_LENGTH,
   MAX_LOGO_DATA_LENGTH,
@@ -41,6 +44,7 @@ import {
 
 const RESPONSES_COLLECTION = 'responses';
 const QUESTIONS_COLLECTION = 'questions';
+const INDICATORS_COLLECTION = 'indicators';
 const SETTINGS_COLLECTION = 'settings';
 const SCHOOL_SETTING_ID = 'school';
 
@@ -357,3 +361,78 @@ export async function saveSchoolLogo(logoData: string, updatedBy = 'admin'): Pro
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+export async function saveIndicatorOverride(
+  key: IndicatorKey,
+  code: string,
+  title: string,
+  description: string
+): Promise<void> {
+  const cleanTitle = clampString(title, 200);
+  if (cleanTitle.length < 3) {
+    throw new Error('Judul soal indikator minimal 3 karakter.');
+  }
+  const cleanDesc = clampString(description || '', 400);
+  const path = `${INDICATORS_COLLECTION}/${key}`;
+  try {
+    await setDoc(doc(db, INDICATORS_COLLECTION, key), {
+      code: clampString(code, 10),
+      title: cleanTitle,
+      description: cleanDesc,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function resetIndicatorOverride(key: IndicatorKey): Promise<void> {
+  const path = `${INDICATORS_COLLECTION}/${key}`;
+  try {
+    await deleteDoc(doc(db, INDICATORS_COLLECTION, key));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeIndicators(
+  onData: (items: IndicatorMeta[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(collection(db, INDICATORS_COLLECTION), limit(20));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const overrides = new Map<string, { title: string; description: string }>();
+      snapshot.docs.forEach((d) => {
+        const data = d.data();
+        if (typeof data.title === 'string' && data.title.trim()) {
+          overrides.set(d.id, {
+            title: data.title,
+            description: typeof data.description === 'string' ? data.description : '',
+          });
+        }
+      });
+
+      const merged = SURVEY_INDICATORS.map((base) => {
+        const ov = overrides.get(base.key);
+        return ov
+          ? {
+              ...base,
+              title: ov.title,
+              description: ov.description,
+            }
+          : base;
+      });
+      onData(merged);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, INDICATORS_COLLECTION);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+

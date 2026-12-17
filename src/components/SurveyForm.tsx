@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { CheckCircle2, ClipboardCheck, Send } from 'lucide-react';
-import { SCORE_OPTIONS, SURVEY_INDICATORS } from '../constants/indicators';
+import { IndicatorMeta, SCORE_OPTIONS } from '../constants/indicators';
 import { createSurveyResponse } from '../services/surveyService';
 import {
   GENERAL_RATINGS,
@@ -18,6 +18,7 @@ import {
 
 interface SurveyFormProps {
   schoolLogo: string;
+  indicators: IndicatorMeta[];
   questions: SurveyQuestion[];
   onShowToast: (message: string, variant?: 'success' | 'error') => void;
 }
@@ -37,6 +38,7 @@ const INITIAL_SCORES: IndicatorScores = {
 
 export const SurveyForm: React.FC<SurveyFormProps> = ({
   schoolLogo,
+  indicators,
   questions,
   onShowToast,
 }) => {
@@ -108,7 +110,7 @@ export const SurveyForm: React.FC<SurveyFormProps> = ({
       return;
     }
 
-    const unanswered = SURVEY_INDICATORS.filter((ind) => !selectedTouched[ind.key]);
+    const unanswered = indicators.filter((ind) => !selectedTouched[ind.key]);
     if (unanswered.length > 0) {
       onShowToast(
         `Mohon pilih penilaian untuk seluruh 10 indikator (${unanswered[0].code} belum dipilih).`,
@@ -295,7 +297,7 @@ export const SurveyForm: React.FC<SurveyFormProps> = ({
           </div>
 
           <div className="divide-y divide-slate-200">
-            {SURVEY_INDICATORS.map((ind) => {
+            {indicators.map((ind) => {
               const currentVal = scores[ind.key];
               const isTouched = selectedTouched[ind.key];
               return (

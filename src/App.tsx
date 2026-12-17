@@ -3,10 +3,15 @@ import { LogOut } from 'lucide-react';
 import { DashboardTab } from './components/DashboardTab';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SurveyForm } from './components/SurveyForm';
-import { DEFAULT_SCHOOL_LOGO } from './constants/indicators';
+import {
+  DEFAULT_SCHOOL_LOGO,
+  IndicatorMeta,
+  SURVEY_INDICATORS,
+} from './constants/indicators';
 import { testConnection } from './firebase';
 import {
   fetchSchoolSetting,
+  subscribeIndicators,
   subscribeQuestions,
   subscribeResponses,
 } from './services/surveyService';
@@ -33,6 +38,7 @@ function AppContent() {
   });
   const [responses, setResponses] = useState<SurveyResponse[]>([]);
   const [responsesLoading, setResponsesLoading] = useState<boolean>(false);
+  const [indicators, setIndicators] = useState<IndicatorMeta[]>(SURVEY_INDICATORS);
   const [questions, setQuestions] = useState<SurveyQuestion[]>([]);
   const [toast, setToast] = useState<ToastState | null>(null);
 
@@ -46,7 +52,7 @@ function AppContent() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Startup connection check, public school logo fetch, & live dynamic questions subscription
+  // Startup connection check, public school logo fetch, & live questionnaire subscriptions
   useEffect(() => {
     testConnection();
     fetchSchoolSetting()
@@ -59,11 +65,18 @@ function AppContent() {
         // Keep default logo if initial read fails
       });
 
+    const unsubscribeIndicators = subscribeIndicators(
+      (items) => setIndicators(items),
+      (err) => showToast(err.message || 'Gagal memuat daftar indikator.', 'error')
+    );
     const unsubscribeQuestions = subscribeQuestions(
       (items) => setQuestions(items),
       (err) => showToast(err.message || 'Gagal memuat pertanyaan tambahan.', 'error')
     );
-    return unsubscribeQuestions;
+    return () => {
+      unsubscribeIndicators();
+      unsubscribeQuestions();
+    };
   }, [showToast]);
 
   // Live Firestore listener synced automatically whenever admin is logged in
@@ -189,6 +202,7 @@ function AppContent() {
         {activeTab === 'form' ? (
           <SurveyForm
             schoolLogo={schoolLogo}
+            indicators={indicators}
             questions={questions}
             onShowToast={showToast}
           />
@@ -199,6 +213,7 @@ function AppContent() {
             onAdminLogout={handleAdminLogout}
             responses={responses}
             responsesLoading={responsesLoading}
+            indicators={indicators}
             questions={questions}
             schoolLogo={schoolLogo}
             onSchoolLogoChange={setSchoolLogo}
