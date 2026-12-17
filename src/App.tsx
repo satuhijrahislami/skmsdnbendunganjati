@@ -5,8 +5,12 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { SurveyForm } from './components/SurveyForm';
 import { DEFAULT_SCHOOL_LOGO } from './constants/indicators';
 import { testConnection } from './firebase';
-import { fetchSchoolSetting, subscribeResponses } from './services/surveyService';
-import { SurveyResponse } from './types/survey';
+import {
+  fetchSchoolSetting,
+  subscribeQuestions,
+  subscribeResponses,
+} from './services/surveyService';
+import { SurveyQuestion, SurveyResponse } from './types/survey';
 
 type ActiveTab = 'form' | 'dashboard';
 
@@ -29,6 +33,7 @@ function AppContent() {
   });
   const [responses, setResponses] = useState<SurveyResponse[]>([]);
   const [responsesLoading, setResponsesLoading] = useState<boolean>(false);
+  const [questions, setQuestions] = useState<SurveyQuestion[]>([]);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const showToast = useCallback((message: string, variant: 'success' | 'error' = 'success') => {
@@ -41,7 +46,7 @@ function AppContent() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Startup connection check & public school logo fetch
+  // Startup connection check, public school logo fetch, & live dynamic questions subscription
   useEffect(() => {
     testConnection();
     fetchSchoolSetting()
@@ -53,7 +58,13 @@ function AppContent() {
       .catch(() => {
         // Keep default logo if initial read fails
       });
-  }, []);
+
+    const unsubscribeQuestions = subscribeQuestions(
+      (items) => setQuestions(items),
+      (err) => showToast(err.message || 'Gagal memuat pertanyaan tambahan.', 'error')
+    );
+    return unsubscribeQuestions;
+  }, [showToast]);
 
   // Live Firestore listener synced automatically whenever admin is logged in
   useEffect(() => {
@@ -176,7 +187,11 @@ function AppContent() {
       {/* Main Content */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
         {activeTab === 'form' ? (
-          <SurveyForm schoolLogo={schoolLogo} onShowToast={showToast} />
+          <SurveyForm
+            schoolLogo={schoolLogo}
+            questions={questions}
+            onShowToast={showToast}
+          />
         ) : (
           <DashboardTab
             isAdminLoggedIn={isAdminLoggedIn}
@@ -184,6 +199,7 @@ function AppContent() {
             onAdminLogout={handleAdminLogout}
             responses={responses}
             responsesLoading={responsesLoading}
+            questions={questions}
             schoolLogo={schoolLogo}
             onSchoolLogoChange={setSchoolLogo}
             onCopyShareLink={handleCopyShareLink}

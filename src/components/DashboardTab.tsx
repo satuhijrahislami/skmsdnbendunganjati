@@ -13,19 +13,22 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileText,
   Image as ImageIcon,
   Link2,
+  ListPlus,
   Lock,
   LogIn,
   LogOut,
-  Plus,
+  Pencil,
   Printer,
   RotateCcw,
   Search,
+  Trash2,
   Undo2,
+  X,
 } from 'lucide-react';
 import {
-  buildSampleResponses,
   calculateIkmSummary,
   DEFAULT_SCHOOL_LOGO,
   SURVEY_INDICATORS,
@@ -39,13 +42,17 @@ import {
 import {
   GeneralRating,
   IkmCategory,
+  IndicatorScores,
   RESPONDENT_STATUSES,
   RespondentStatus,
   STUDENT_CLASSES,
   StudentClass,
+  SurveyQuestion,
   SurveyResponse,
 } from '../types/survey';
+import { GeneratedPdfResult, generateSkmPdfReport } from '../utils/pdfReport';
 import { EditResponseModal } from './EditResponseModal';
+import { QuestionManagerModal } from './QuestionManagerModal';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend);
 
@@ -86,6 +93,7 @@ interface DashboardTabProps {
   onAdminLogout: () => void;
   responses: SurveyResponse[];
   responsesLoading: boolean;
+  questions: SurveyQuestion[];
   schoolLogo: string;
   onSchoolLogoChange: (nextLogo: string) => void;
   onCopyShareLink: () => void;
@@ -163,12 +171,15 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   onAdminLogout,
   responses,
   responsesLoading,
+  questions,
   schoolLogo,
   onSchoolLogoChange,
   onCopyShareLink,
   onShowToast,
 }) => {
   const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const chartContainerRef = useRef<HTMLDivElement | null>(null);
+
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -177,8 +188,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
   const [editingItem, setEditingItem] = useState<SurveyResponse | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
-  const [isAddingSamples, setIsAddingSamples] = useState(false);
+  const [isQuestionModalOpen, setIsQuestionModalOpen] = useState(false);
   const [lastDeleted, setLastDeleted] = useState<SurveyResponse | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<GeneratedPdfResult | null>(null);
 
   // Filters for respondent table
   const [searchQuery, setSearchQuery] = useState('');
@@ -287,23 +299,6 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     }
   };
 
-  const handleAddSampleData = async () => {
-    if (isAddingSamples) return;
-    setIsAddingSamples(true);
-    try {
-      const samples = buildSampleResponses();
-      for (const sample of samples) {
-        await createSurveyResponse(sample);
-      }
-      onShowToast('3 data uji responden berhasil ditambahkan ke Firebase.');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal menambah data uji.';
-      onShowToast(msg, 'error');
-    } finally {
-      setIsAddingSamples(false);
-    }
-  };
-
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -342,6 +337,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       'Status',
       'Kelas',
       ...SURVEY_INDICATORS.map((ind) => `${ind.code} (${ind.title})`),
+      ...questions.map((q, idx) => `P${idx + 1}: ${q.question}`),
       'Penilaian Umum',
       'Hal Memuaskan',
       'Saran Perbaikan',
@@ -355,6 +351,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       r.status,
       r.kelas,
       ...SURVEY_INDICATORS.map((ind) => r.scores?.[ind.key] ?? 0),
+      ...questions.map((q) => r.customAnswers?.[q.id] ?? '-'),
       r.penilaian_umum,
       r.saran_puas,
       r.saran_perbaikan,
@@ -378,21 +375,53 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     onShowToast('File Excel (CSV) berhasil diunduh.');
   };
 
+  const handleGeneratePdfReport = () => {
+    try {
+      if (pdfPreview) {
+        URL.revokeObjectURL(pdfPreview.blobUrl);
+      }
+      const chartCanvas = chartContainerRef.current?.querySelector('canvas') ?? null;
+      const result = generateSkmPdfReport({
+        summary,
+        responses,
+        questions,
+        schoolLogo,
+        chartCanvas,
+      });
+      result.download();
+      setPdfPreview(result);
+      onShowToast('File PDF laporan siap cetak berhasil dibuat dan diunduh.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membuat file PDF laporan.';
+      onShowToast(msg, 'error');
+    }
+  };
+
+  const handleClosePdfPreview = () => {
+    if (pdfPreview) {
+      URL.revokeObjectURL(pdfPreview.blobUrl);
+    }
+    setPdfPreview(null);
+  };
+
   const handleSaveEdit = async (
     id: string,
     updated: {
       nama: string;
       status: RespondentStatus;
       kelas: StudentClass;
+      scores: IndicatorScores;
       penilaian_umum: GeneralRating;
+      saran_puas: string;
       saran_perbaikan: string;
+      saran_harapan: string;
     }
   ) => {
     setIsSavingEdit(true);
     try {
       await updateSurveyResponse(id, updated);
       setEditingItem(null);
-      onShowToast('Data responden berhasil diperbarui.');
+      onShowToast('Data & jawaban responden berhasil diperbarui.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memperbarui data.';
       onShowToast(msg, 'error');
@@ -422,6 +451,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         status: itemToRestore.status,
         kelas: itemToRestore.kelas,
         scores: itemToRestore.scores,
+        customAnswers: itemToRestore.customAnswers ?? {},
         penilaian_umum: itemToRestore.penilaian_umum,
         saran_puas: itemToRestore.saran_puas,
         saran_perbaikan: itemToRestore.saran_perbaikan,
@@ -560,12 +590,11 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={handleAddSampleData}
-            disabled={isAddingSamples}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold hover:bg-blue-100 disabled:opacity-60 transition cursor-pointer whitespace-nowrap"
+            onClick={() => setIsQuestionModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold hover:bg-blue-100 transition cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-3.5 h-3.5" />
-            {isAddingSamples ? 'Menambah...' : 'Tambah Data Uji'}
+            <ListPlus className="w-3.5 h-3.5" />
+            Tambah Pertanyaan Kuisioner
           </button>
 
           <button
@@ -614,10 +643,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={handleGeneratePdfReport}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl gold-gradient text-blue-950 text-xs font-extrabold hover:brightness-105 transition shadow-sm cursor-pointer whitespace-nowrap"
           >
-            <Printer className="w-3.5 h-3.5" />
+            <FileText className="w-3.5 h-3.5" />
             Cetak / PDF Laporan
           </button>
 
@@ -704,7 +733,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             <span>Merah: &lt; 65,00</span>
           </div>
         </div>
-        <div className="h-64 w-full">
+        <div ref={chartContainerRef} className="h-64 w-full">
           <Bar data={chartData} options={chartOptions} />
         </div>
       </div>
@@ -756,14 +785,55 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </div>
       </div>
 
+      {/* Ringkasan Pertanyaan Kuisioner Tambahan (jika ada) */}
+      {questions.length > 0 && (
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print-shadow-none">
+          <div className="p-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between gap-2">
+            <div>
+              <h3 className="font-bold text-blue-950 text-sm">
+                Rekap Pertanyaan Kuisioner Tambahan ({questions.length})
+              </h3>
+              <p className="text-xs text-slate-500">
+                Distribusi jawaban responden pada pertanyaan tambahan yang dibuat admin.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsQuestionModalOpen(true)}
+              className="no-print px-3 py-1.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold hover:bg-blue-100 cursor-pointer"
+            >
+              Kelola Soal
+            </button>
+          </div>
+          <div className="divide-y divide-slate-200 p-4 space-y-3">
+            {questions.map((q, idx) => (
+              <div key={q.id} className="pt-3 first:pt-0 space-y-1.5">
+                <p className="text-xs sm:text-sm font-bold text-blue-950">
+                  P{idx + 1}. {q.question}
+                </p>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+                  {q.options.map((opt) => {
+                    const count = responses.filter((r) => r.customAnswers?.[q.id] === opt).length;
+                    return (
+                      <span key={opt} className="font-mono-tabular">
+                        {opt}: <strong className="text-blue-950">{count}</strong>
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Tabel Data Nama Responden & Aksi (Edit, Hapus, Undo) */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print-shadow-none">
         <div className="p-4 border-b border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="font-bold text-blue-950 text-sm">Data Nama Responden</h3>
+            <h3 className="font-bold text-blue-950 text-sm">Data Hasil Responden</h3>
             <p className="text-xs text-slate-500">
-              Daftar responden yang telah mengisi survei beserta tombol kelola data (Edit, Hapus,
-              Undo).
+              Daftar responden yang telah mengisi survei beserta tombol Edit dan Hapus data.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 no-print">
@@ -819,17 +889,67 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </select>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Tampilan Mobile Card dengan Tombol Edit & Hapus Selalu Terlihat */}
+        <div className="md:hidden divide-y divide-slate-200 no-print">
+          {responsesLoading ? (
+            <p className="px-4 py-6 text-center text-slate-400 text-xs">
+              Memuat data responden dari Firebase...
+            </p>
+          ) : filteredResponses.length === 0 ? (
+            <p className="px-4 py-6 text-center text-slate-400 text-xs">
+              {responses.length === 0
+                ? 'Belum ada data responden yang masuk.'
+                : 'Tidak ada data responden yang cocok dengan filter.'}
+            </p>
+          ) : (
+            filteredResponses.map((r, idx) => (
+              <div key={r.id} className="p-4 space-y-2.5 bg-white">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-blue-950 text-sm">
+                      {idx + 1}. {r.nama || 'Tanpa Nama'}
+                    </p>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {r.status} · {r.kelas} · {r.penilaian_umum}
+                    </p>
+                    <p className="text-xs font-mono-tabular text-slate-400 mt-0.5">{r.waktu}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setEditingItem(r)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold hover:bg-blue-100 cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(r)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold hover:bg-rose-100 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Hapus
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Tampilan Tabel Desktop */}
+        <div className="hidden md:block overflow-x-auto print:block">
           <table className="w-full text-sm text-left">
             <thead className="bg-blue-900 text-white text-xs uppercase">
               <tr>
-                <th className="px-4 py-3 text-center">No</th>
-                <th className="px-4 py-3">Nama Responden</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Kelas</th>
-                <th className="px-4 py-3">Penilaian Umum</th>
-                <th className="px-4 py-3">Waktu</th>
-                <th className="px-4 py-3 text-center no-print">Aksi</th>
+                <th className="px-3 py-3 text-center">No</th>
+                <th className="px-3 py-3">Nama Responden</th>
+                <th className="px-3 py-3">Status</th>
+                <th className="px-3 py-3">Kelas</th>
+                <th className="px-3 py-3">Penilaian Umum</th>
+                <th className="px-3 py-3">Waktu</th>
+                <th className="px-3 py-3 text-center no-print">Aksi</th>
               </tr>
             </thead>
             <tbody id="tabel-responden" className="divide-y divide-slate-200">
@@ -843,40 +963,42 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 <tr>
                   <td colSpan={7} className="px-4 py-6 text-center text-slate-400 text-xs">
                     {responses.length === 0
-                      ? 'Belum ada data responden. Bagikan tautan survei atau klik "Tambah Data Uji".'
+                      ? 'Belum ada data responden yang masuk.'
                       : 'Tidak ada data responden yang cocok dengan filter.'}
                   </td>
                 </tr>
               ) : (
                 filteredResponses.map((r, idx) => (
                   <tr key={r.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-2.5 text-center text-xs font-mono-tabular text-slate-500">
+                    <td className="px-3 py-2.5 text-center text-xs font-mono-tabular text-slate-500">
                       {idx + 1}
                     </td>
-                    <td className="px-4 py-2.5 font-semibold text-blue-950 text-xs sm:text-sm">
+                    <td className="px-3 py-2.5 font-semibold text-blue-950 text-xs sm:text-sm">
                       {r.nama || 'Tanpa Nama'}
                     </td>
-                    <td className="px-4 py-2.5 text-xs text-slate-700">{r.status || '-'}</td>
-                    <td className="px-4 py-2.5 text-xs text-slate-700">{r.kelas || '-'}</td>
-                    <td className="px-4 py-2.5 text-xs text-slate-700">
+                    <td className="px-3 py-2.5 text-xs text-slate-700">{r.status || '-'}</td>
+                    <td className="px-3 py-2.5 text-xs text-slate-700">{r.kelas || '-'}</td>
+                    <td className="px-3 py-2.5 text-xs text-slate-700">
                       {r.penilaian_umum || '-'}
                     </td>
-                    <td className="px-4 py-2.5 text-xs font-mono-tabular text-slate-500">
+                    <td className="px-3 py-2.5 text-xs font-mono-tabular text-slate-500">
                       {r.waktu || '-'}
                     </td>
-                    <td className="px-4 py-2.5 text-center no-print whitespace-nowrap">
+                    <td className="px-3 py-2.5 text-center no-print whitespace-nowrap">
                       <button
                         type="button"
                         onClick={() => setEditingItem(r)}
-                        className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold hover:bg-blue-100 mr-1.5 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold hover:bg-blue-100 mr-1.5 cursor-pointer"
                       >
+                        <Pencil className="w-3 h-3" />
                         Edit
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDelete(r)}
-                        className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold hover:bg-rose-100 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold hover:bg-rose-100 cursor-pointer"
                       >
+                        <Trash2 className="w-3 h-3" />
                         Hapus
                       </button>
                     </td>
@@ -932,6 +1054,14 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         Tahu/Tidak Pernah Mengalami&rdquo; dikecualikan dari perhitungan.
       </p>
 
+      {/* Modal Tambah & Kelola Pertanyaan Kuisioner */}
+      <QuestionManagerModal
+        isOpen={isQuestionModalOpen}
+        questions={questions}
+        onClose={() => setIsQuestionModalOpen(false)}
+        onShowToast={onShowToast}
+      />
+
       {/* Modal Edit Data Responden */}
       <EditResponseModal
         response={editingItem}
@@ -939,6 +1069,60 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         onClose={() => setEditingItem(null)}
         onSave={handleSaveEdit}
       />
+
+      {/* Modal Pratinjau & Unduh File PDF Laporan */}
+      {pdfPreview && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pdf-modal-title"
+        >
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full h-[88vh] flex flex-col overflow-hidden">
+            <div className="blue-gradient px-6 py-4 text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div>
+                <h3 id="pdf-modal-title" className="font-bold text-base">
+                  File PDF Laporan SKM Siap Cetak
+                </h3>
+                <p className="text-xs text-blue-100">{pdfPreview.filename}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={pdfPreview.download}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl gold-gradient text-blue-950 text-xs font-extrabold hover:brightness-105 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 text-white text-xs font-bold hover:bg-white/25 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Cetak Printer
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClosePdfPreview}
+                  aria-label="Tutup pratinjau PDF"
+                  className="text-white/80 hover:text-white p-1.5 rounded-lg cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 bg-slate-100 p-3">
+              <iframe
+                title="Pratinjau Laporan PDF SKM"
+                src={pdfPreview.blobUrl}
+                className="w-full h-full rounded-xl border border-slate-200 bg-white"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

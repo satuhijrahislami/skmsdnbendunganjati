@@ -25,15 +25,22 @@ import {
   MAX_FEEDBACK_LENGTH,
   MAX_LOGO_DATA_LENGTH,
   MAX_NAME_LENGTH,
+  MAX_OPTION_LENGTH,
+  MAX_OPTIONS_COUNT,
+  MAX_QUESTION_LENGTH,
   MAX_WAKTU_LENGTH,
+  MIN_OPTIONS_COUNT,
   RESPONDENT_STATUSES,
   SchoolSetting,
   STUDENT_CLASSES,
+  SurveyQuestion,
+  SurveyQuestionPayload,
   SurveyResponse,
   SurveyResponsePayload,
 } from '../types/survey';
 
 const RESPONSES_COLLECTION = 'responses';
+const QUESTIONS_COLLECTION = 'questions';
 const SETTINGS_COLLECTION = 'settings';
 const SCHOOL_SETTING_ID = 'school';
 
@@ -62,6 +69,15 @@ function sanitizeScores(scores: IndicatorScores): IndicatorScores {
   };
 }
 
+function sanitizeCustomAnswers(raw?: Record<string, string>): Record<string, string> {
+  if (!raw || typeof raw !== 'object') return {};
+  const entries = Object.entries(raw)
+    .slice(0, 30)
+    .map(([k, v]) => [clampString(k, 128), clampString(String(v ?? ''), MAX_OPTION_LENGTH)])
+    .filter(([k, v]) => k.length > 0 && v.length > 0);
+  return Object.fromEntries(entries);
+}
+
 export function sanitizeResponsePayload(payload: SurveyResponsePayload): SurveyResponsePayload {
   const nama = clampString(payload.nama, MAX_NAME_LENGTH);
   if (!nama) {
@@ -81,6 +97,7 @@ export function sanitizeResponsePayload(payload: SurveyResponsePayload): SurveyR
     status,
     kelas,
     scores: sanitizeScores(payload.scores),
+    customAnswers: sanitizeCustomAnswers(payload.customAnswers),
     penilaian_umum,
     saran_puas: clampString(payload.saran_puas || '', MAX_FEEDBACK_LENGTH),
     saran_perbaikan: clampString(payload.saran_perbaikan || '', MAX_FEEDBACK_LENGTH),
@@ -109,7 +126,14 @@ export async function updateSurveyResponse(
   id: string,
   partial: Pick<
     SurveyResponsePayload,
-    'nama' | 'status' | 'kelas' | 'penilaian_umum' | 'saran_perbaikan'
+    | 'nama'
+    | 'status'
+    | 'kelas'
+    | 'scores'
+    | 'penilaian_umum'
+    | 'saran_puas'
+    | 'saran_perbaikan'
+    | 'saran_harapan'
   >
 ): Promise<void> {
   const nama = clampString(partial.nama, MAX_NAME_LENGTH);
@@ -125,10 +149,13 @@ export async function updateSurveyResponse(
         ? partial.status
         : 'Orang tua/wali murid',
       kelas: STUDENT_CLASSES.includes(partial.kelas) ? partial.kelas : 'Tidak berlaku',
+      scores: sanitizeScores(partial.scores),
       penilaian_umum: GENERAL_RATINGS.includes(partial.penilaian_umum)
         ? partial.penilaian_umum
         : 'Baik',
+      saran_puas: clampString(partial.saran_puas || '', MAX_FEEDBACK_LENGTH),
       saran_perbaikan: clampString(partial.saran_perbaikan || '', MAX_FEEDBACK_LENGTH),
+      saran_harapan: clampString(partial.saran_harapan || '', MAX_FEEDBACK_LENGTH),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -176,6 +203,7 @@ export function subscribeResponses(
             u9: 0,
             u10: 0,
           },
+          customAnswers: data.customAnswers ?? {},
           penilaian_umum: data.penilaian_umum ?? 'Baik',
           saran_puas: data.saran_puas ?? '',
           saran_perbaikan: data.saran_perbaikan ?? '',
@@ -193,6 +221,95 @@ export function subscribeResponses(
         handleFirestoreError(error, OperationType.LIST, RESPONSES_COLLECTION);
       } catch (wrapped) {
         onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+// Dynamic Questionnaire Questions CRUD
+function sanitizeQuestionPayload(payload: SurveyQuestionPayload): SurveyQuestionPayload {
+  const question = clampString(payload.question, MAX_QUESTION_LENGTH);
+  if (question.length < 3) {
+    throw new Error('Isian soal pertanyaan minimal 3 karakter.');
+  }
+  const options = (payload.options || [])
+    .map((opt) => clampString(opt, MAX_OPTION_LENGTH))
+    .filter((opt) => opt.length > 0)
+    .slice(0, MAX_OPTIONS_COUNT);
+  if (options.length < MIN_OPTIONS_COUNT) {
+    throw new Error('Minimal sediakan 2 opsi jawaban yang terisi.');
+  }
+  return { question, options };
+}
+
+export async function createSurveyQuestion(payload: SurveyQuestionPayload): Promise<string> {
+  const clean = sanitizeQuestionPayload(payload);
+  try {
+    const docRef = await addDoc(collection(db, QUESTIONS_COLLECTION), {
+      ...clean,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return docRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, QUESTIONS_COLLECTION);
+  }
+}
+
+export async function updateSurveyQuestion(
+  id: string,
+  payload: SurveyQuestionPayload
+): Promise<void> {
+  const clean = sanitizeQuestionPayload(payload);
+  const path = `${QUESTIONS_COLLECTION}/${id}`;
+  try {
+    await updateDoc(doc(db, QUESTIONS_COLLECTION, id), {
+      ...clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSurveyQuestion(id: string): Promise<void> {
+  const path = `${QUESTIONS_COLLECTION}/${id}`;
+  try {
+    await deleteDoc(doc(db, QUESTIONS_COLLECTION, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeQuestions(
+  onData: (items: SurveyQuestion[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, QUESTIONS_COLLECTION),
+    orderBy('createdAt', 'asc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: SurveyQuestion[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          question: data.question ?? '',
+          options: Array.isArray(data.options) ? data.options : [],
+          createdAt: data.createdAt ?? null,
+          updatedAt: data.updatedAt ?? null,
+        };
+      });
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, QUESTIONS_COLLECTION);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
       }
     }
   );

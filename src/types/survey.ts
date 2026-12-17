@@ -45,11 +45,23 @@ export type IndicatorKey =
 
 export type IndicatorScores = Record<IndicatorKey, number>;
 
+export interface SurveyQuestionPayload {
+  question: string;
+  options: string[];
+}
+
+export interface SurveyQuestion extends SurveyQuestionPayload {
+  id: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
 export interface SurveyResponsePayload {
   nama: string;
   status: RespondentStatus;
   kelas: StudentClass;
   scores: IndicatorScores;
+  customAnswers?: Record<string, string>;
   penilaian_umum: GeneralRating;
   saran_puas: string;
   saran_perbaikan: string;
@@ -98,3 +110,7 @@ export const MAX_NAME_LENGTH = 100;
 export const MAX_FEEDBACK_LENGTH = 1000;
 export const MAX_WAKTU_LENGTH = 64;
 export const MAX_LOGO_DATA_LENGTH = 200000;
+export const MAX_QUESTION_LENGTH = 300;
+export const MAX_OPTION_LENGTH = 120;
+export const MIN_OPTIONS_COUNT = 2;
+export const MAX_OPTIONS_COUNT = 6;

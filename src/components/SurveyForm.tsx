@@ -13,10 +13,12 @@ import {
   RespondentStatus,
   STUDENT_CLASSES,
   StudentClass,
+  SurveyQuestion,
 } from '../types/survey';
 
 interface SurveyFormProps {
   schoolLogo: string;
+  questions: SurveyQuestion[];
   onShowToast: (message: string, variant?: 'success' | 'error') => void;
 }
 
@@ -33,7 +35,11 @@ const INITIAL_SCORES: IndicatorScores = {
   u10: 0,
 };
 
-export const SurveyForm: React.FC<SurveyFormProps> = ({ schoolLogo, onShowToast }) => {
+export const SurveyForm: React.FC<SurveyFormProps> = ({
+  schoolLogo,
+  questions,
+  onShowToast,
+}) => {
   const [nama, setNama] = useState('');
   const [status, setStatus] = useState<RespondentStatus>('Orang tua/wali murid');
   const [kelas, setKelas] = useState<StudentClass>('Kelas 1');
@@ -50,6 +56,7 @@ export const SurveyForm: React.FC<SurveyFormProps> = ({ schoolLogo, onShowToast 
     u9: false,
     u10: false,
   });
+  const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
   const [penilaianUmum, setPenilaianUmum] = useState<GeneralRating>('Sangat baik');
   const [saranPuas, setSaranPuas] = useState('');
   const [saranPerbaikan, setSaranPerbaikan] = useState('');
@@ -62,6 +69,10 @@ export const SurveyForm: React.FC<SurveyFormProps> = ({ schoolLogo, onShowToast 
   const handleScoreSelect = (key: IndicatorKey, value: number) => {
     setScores((prev) => ({ ...prev, [key]: value }));
     setSelectedTouched((prev) => ({ ...prev, [key]: true }));
+  };
+
+  const handleCustomSelect = (questionId: string, option: string) => {
+    setCustomAnswers((prev) => ({ ...prev, [questionId]: option }));
   };
 
   const handleReset = () => {
@@ -81,6 +92,7 @@ export const SurveyForm: React.FC<SurveyFormProps> = ({ schoolLogo, onShowToast 
       u9: false,
       u10: false,
     });
+    setCustomAnswers({});
     setPenilaianUmum('Sangat baik');
     setSaranPuas('');
     setSaranPerbaikan('');
@@ -105,6 +117,15 @@ export const SurveyForm: React.FC<SurveyFormProps> = ({ schoolLogo, onShowToast 
       return;
     }
 
+    const unansweredCustomIdx = questions.findIndex((q) => !customAnswers[q.id]);
+    if (unansweredCustomIdx !== -1) {
+      onShowToast(
+        `Mohon pilih jawaban untuk pertanyaan kuisioner tambahan nomor ${unansweredCustomIdx + 1}.`,
+        'error'
+      );
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       await createSurveyResponse({
@@ -112,6 +133,7 @@ export const SurveyForm: React.FC<SurveyFormProps> = ({ schoolLogo, onShowToast 
         status,
         kelas,
         scores,
+        customAnswers,
         penilaian_umum: penilaianUmum,
         saran_puas: saranPuas,
         saran_perbaikan: saranPerbaikan,
@@ -188,11 +210,10 @@ export const SurveyForm: React.FC<SurveyFormProps> = ({ schoolLogo, onShowToast 
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-5">
           <div className="border-b border-slate-100 pb-3 flex items-center justify-between gap-4">
             <div>
-              <h2 className="text-base font-extrabold text-blue-950">
-                A. Identitas Responden
-              </h2>
+              <h2 className="text-base font-extrabold text-blue-950">A. Identitas Responden</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Data identitas dijaga kerahasiaannya dan hanya digunakan untuk keperluan analisis SKM sekolah.
+                Data identitas dijaga kerahasiaannya dan hanya digunakan untuk keperluan analisis
+                SKM sekolah.
               </p>
             </div>
             <span className="text-xs font-mono-tabular font-semibold text-slate-500 shrink-0">
@@ -263,7 +284,8 @@ export const SurveyForm: React.FC<SurveyFormProps> = ({ schoolLogo, onShowToast 
                 B. Penilaian 10 Indikator Pelayanan Sekolah
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Pilih satu jawaban yang paling sesuai dengan pengalaman Anda. Pilihan &ldquo;Tidak Tahu&rdquo; tidak memengaruhi perhitungan IKM.
+                Pilih satu jawaban yang paling sesuai dengan pengalaman Anda. Pilihan &ldquo;Tidak
+                Tahu&rdquo; tidak memengaruhi perhitungan IKM.
               </p>
             </div>
             <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-900">
@@ -315,11 +337,60 @@ export const SurveyForm: React.FC<SurveyFormProps> = ({ schoolLogo, onShowToast 
           </div>
         </div>
 
-        {/* Bagian C: Penilaian Umum & Saran */}
+        {/* Bagian C: Pertanyaan Kuisioner Tambahan (jika ada dari Admin) */}
+        {questions.length > 0 && (
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-5">
+            <div className="border-b border-slate-100 pb-3">
+              <h2 className="text-base font-extrabold text-blue-950">
+                C. Pertanyaan Kuisioner Tambahan
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Pertanyaan tambahan khusus dari sekolah untuk evaluasi layanan lebih lanjut.
+              </p>
+            </div>
+
+            <div className="divide-y divide-slate-200">
+              {questions.map((q, idx) => {
+                const selectedOpt = customAnswers[q.id];
+                return (
+                  <div key={q.id} className="py-4 first:pt-1 last:pb-1 space-y-3">
+                    <p className="text-sm font-bold text-blue-950">
+                      <span className="font-mono-tabular text-xs text-blue-800 mr-1.5">
+                        P{idx + 1}.
+                      </span>
+                      {q.question}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {q.options.map((opt) => {
+                        const active = selectedOpt === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => handleCustomSelect(q.id, opt)}
+                            className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-left text-xs font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-blue-900 border-blue-900 text-white'
+                                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100 hover:border-slate-300'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Bagian Penilaian Umum & Saran */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-5">
           <div className="border-b border-slate-100 pb-3">
             <h2 className="text-base font-extrabold text-blue-950">
-              C. Penilaian Umum & Masukan Masyarakat
+              {questions.length > 0 ? 'D' : 'C'}. Penilaian Umum & Masukan Masyarakat
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Berikan kesan umum serta kritik dan saran membangun untuk SDN Bendunganjati.

@@ -38,6 +38,18 @@ service cloud.firestore {
         && isValidScore(scores.u10);
     }
 
+    function isValidQuestion(data) {
+      return data.keys().hasAll(['question', 'options', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['question', 'options', 'createdAt', 'updatedAt'])
+        && data.question is string && data.question.size() >= 3 && data.question.size() <= 300
+        && data.options is list
+        && data.options.size() >= 2 && data.options.size() <= 6
+        && data.options[0] is string && data.options[0].size() >= 1 && data.options[0].size() <= 120
+        && data.options[1] is string && data.options[1].size() >= 1 && data.options[1].size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidResponse(data) {
       return data.keys().hasAll([
           'nama', 'status', 'kelas', 'scores', 'penilaian_umum',
@@ -45,7 +57,7 @@ service cloud.firestore {
           'waktu', 'isSample', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'nama', 'status', 'kelas', 'scores', 'penilaian_umum',
+          'nama', 'status', 'kelas', 'scores', 'customAnswers', 'penilaian_umum',
           'saran_puas', 'saran_perbaikan', 'saran_harapan',
           'waktu', 'isSample', 'createdAt', 'updatedAt'
         ])
@@ -60,6 +72,7 @@ service cloud.firestore {
           'Kelas 1', 'Kelas 2', 'Kelas 3', 'Kelas 4', 'Kelas 5', 'Kelas 6', 'Tidak berlaku'
         ]
         && isValidScoresMap(data.scores)
+        && (!('customAnswers' in data) || (data.customAnswers is map && data.customAnswers.size() <= 30))
         && data.penilaian_umum in [
           'Sangat baik', 'Baik', 'Cukup', 'Kurang baik', 'Sangat kurang'
         ]
@@ -87,10 +100,26 @@ service cloud.firestore {
       allow get: if docId == 'connection';
     }
 
-    // Responses collection: strict schema validation on create/update; supports username/password admin dashboard
+    // Dynamic questionnaire questions
+    match /questions/{questionId} {
+      allow get: if isValidId(questionId);
+      allow list: if request.query.limit != null && request.query.limit <= 100;
+      allow create: if isValidId(questionId)
+        && isValidQuestion(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(questionId)
+        && isValidQuestion(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['question', 'options', 'updatedAt']);
+      allow delete: if isValidId(questionId) && existing().question is string;
+    }
+
+    // Responses collection: strict schema validation on create/update; bounded list query for dashboard
     match /responses/{responseId} {
       allow get: if isValidId(responseId);
-      allow list: if existing().nama is string;
+      allow list: if request.query.limit != null && request.query.limit <= 500;
       allow create: if isValidId(responseId)
         && isValidResponse(incoming())
         && incoming().createdAt == request.time
@@ -100,7 +129,8 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'nama', 'status', 'kelas', 'penilaian_umum', 'saran_perbaikan', 'updatedAt'
+          'nama', 'status', 'kelas', 'scores', 'penilaian_umum',
+          'saran_puas', 'saran_perbaikan', 'saran_harapan', 'updatedAt'
         ]);
       allow delete: if isValidId(responseId) && existing().nama is string;
     }
