@@ -223,7 +223,7 @@ export async function fetchSchoolSetting(): Promise<SchoolSetting> {
   }
 }
 
-export async function saveSchoolLogo(logoData: string, uid: string): Promise<void> {
+export async function saveSchoolLogo(logoData: string, updatedBy = 'admin'): Promise<void> {
   if (logoData.length > MAX_LOGO_DATA_LENGTH) {
     throw new Error('Ukuran file logo melebihi batas penyimpanan (maksimal 200KB setelah kompresi).');
   }
@@ -234,18 +234,9 @@ export async function saveSchoolLogo(logoData: string, uid: string): Promise<voi
       surveyTitle: DEFAULT_SURVEY_TITLE,
       logoData,
       updatedAt: serverTimestamp(),
-      updatedBy: uid,
+      updatedBy: updatedBy.slice(0, 128) || 'admin',
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-export async function checkIsExtraAdmin(uid: string): Promise<boolean> {
-  try {
-    const snap = await getDoc(doc(db, 'admins', uid));
-    return snap.exists();
-  } catch {
-    return false;
   }
 }

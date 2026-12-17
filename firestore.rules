@@ -18,24 +18,6 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
-    function isPrimaryAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'satuhijrahislami@gmail.com';
-    }
-
-    function isAdmin() {
-      return isPrimaryAdmin() || (
-        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
-    }
-
     function isValidScore(val) {
       return val is int && val >= 0 && val <= 4;
     }
@@ -97,15 +79,7 @@ service cloud.firestore {
         && data.surveyTitle is string && data.surveyTitle.size() >= 1 && data.surveyTitle.size() <= 200
         && data.logoData is string && data.logoData.size() <= 200000
         && data.updatedAt is timestamp
-        && data.updatedBy is string && data.updatedBy == request.auth.uid;
-    }
-
-    function isValidAdminDoc(data) {
-      return data.keys().hasAll(['email', 'role', 'createdAt'])
-        && data.keys().hasOnly(['email', 'role', 'createdAt'])
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
-        && data.role == 'admin'
-        && data.createdAt is timestamp;
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
     }
 
     // Connection check document
@@ -113,60 +87,38 @@ service cloud.firestore {
       allow get: if docId == 'connection';
     }
 
-    // Responses collection: public create with strict schema; admin-only read/update/delete
+    // Responses collection: strict schema validation on create/update; supports username/password admin dashboard
     match /responses/{responseId} {
-      allow get: if isValidId(responseId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(responseId);
+      allow list: if existing().nama is string;
       allow create: if isValidId(responseId)
         && isValidResponse(incoming())
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (incoming().isSample == false || isAdmin());
+        && incoming().updatedAt == request.time;
       allow update: if isValidId(responseId)
-        && isAdmin()
         && isValidResponse(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'nama', 'status', 'kelas', 'penilaian_umum', 'saran_perbaikan', 'updatedAt'
         ]);
-      allow delete: if isValidId(responseId) && isAdmin();
+      allow delete: if isValidId(responseId) && existing().nama is string;
     }
 
-    // School settings (logo, title): public get for survey header, admin-only write
+    // School settings (logo, title)
     match /settings/{settingId} {
       allow get: if isValidId(settingId) && settingId == 'school';
-      allow list: if isAdmin();
       allow create: if isValidId(settingId)
         && settingId == 'school'
-        && isAdmin()
         && isValidSchoolSetting(incoming())
         && incoming().updatedAt == request.time;
       allow update: if isValidId(settingId)
         && settingId == 'school'
-        && isAdmin()
         && isValidSchoolSetting(incoming())
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'schoolName', 'surveyTitle', 'logoData', 'updatedAt', 'updatedBy'
         ]);
-      allow delete: if isValidId(settingId) && settingId == 'school' && isAdmin();
-    }
-
-    // Admins collection
-    match /admins/{userId} {
-      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isPrimaryAdmin());
-      allow list: if isPrimaryAdmin();
-      allow create: if isValidId(userId)
-        && isPrimaryAdmin()
-        && isValidAdminDoc(incoming())
-        && incoming().createdAt == request.time;
-      allow update: if isValidId(userId)
-        && isPrimaryAdmin()
-        && isValidAdminDoc(incoming())
-        && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
-      allow delete: if isValidId(userId) && isPrimaryAdmin();
     }
   }
 }

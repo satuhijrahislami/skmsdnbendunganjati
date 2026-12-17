@@ -1,21 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { Link2 } from 'lucide-react';
+import { LogOut } from 'lucide-react';
 import { DashboardTab } from './components/DashboardTab';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SurveyForm } from './components/SurveyForm';
 import { DEFAULT_SCHOOL_LOGO } from './constants/indicators';
-import {
-  auth,
-  googleProvider,
-  PRIMARY_ADMIN_EMAIL,
-  testConnection,
-} from './firebase';
-import {
-  checkIsExtraAdmin,
-  fetchSchoolSetting,
-  subscribeResponses,
-} from './services/surveyService';
+import { testConnection } from './firebase';
+import { fetchSchoolSetting, subscribeResponses } from './services/surveyService';
 import { SurveyResponse } from './types/survey';
 
 type ActiveTab = 'form' | 'dashboard';
@@ -25,12 +15,18 @@ interface ToastState {
   variant: 'success' | 'error';
 }
 
+const ADMIN_SESSION_KEY = 'skm_admin_logged_in';
+
 function AppContent() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('form');
   const [schoolLogo, setSchoolLogo] = useState<string>(DEFAULT_SCHOOL_LOGO);
-  const [user, setUser] = useState<User | null>(null);
-  const [isAdmin, setIsAdmin] = useState<boolean>(false);
-  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(ADMIN_SESSION_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [responses, setResponses] = useState<SurveyResponse[]>([]);
   const [responsesLoading, setResponsesLoading] = useState<boolean>(false);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -59,30 +55,9 @@ function AppContent() {
       });
   }, []);
 
-  // Auth Readiness Gate
+  // Live Firestore listener synced automatically whenever admin is logged in
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      setUser(currentUser);
-      if (currentUser && currentUser.emailVerified) {
-        const isPrimary =
-          currentUser.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
-        if (isPrimary) {
-          setIsAdmin(true);
-        } else {
-          const extra = await checkIsExtraAdmin(currentUser.uid);
-          setIsAdmin(extra);
-        }
-      } else {
-        setIsAdmin(false);
-      }
-      setAuthLoading(false);
-    });
-    return unsubscribe;
-  }, []);
-
-  // Live Firestore listener gated strictly on auth readiness and verified admin role
-  useEffect(() => {
-    if (authLoading || !user || !isAdmin) {
+    if (!isAdminLoggedIn) {
       setResponses([]);
       setResponsesLoading(false);
       return;
@@ -100,26 +75,27 @@ function AppContent() {
       }
     );
     return unsubscribe;
-  }, [authLoading, user, isAdmin, showToast]);
+  }, [isAdminLoggedIn, showToast]);
 
-  const handleAdminLogin = async () => {
+  const handleAdminLoginSuccess = () => {
     try {
-      await signInWithPopup(auth, googleProvider);
-      showToast('Berhasil masuk sebagai Admin.');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Login dibatalkan atau gagal.';
-      showToast(msg, 'error');
+      sessionStorage.setItem(ADMIN_SESSION_KEY, 'true');
+    } catch {
+      // Ignore storage failures in restricted contexts
     }
+    setIsAdminLoggedIn(true);
+    showToast('Berhasil masuk ke Dashboard Admin.');
   };
 
-  const handleAdminLogout = async () => {
+  const handleAdminLogout = () => {
     try {
-      await signOut(auth);
-      setActiveTab('form');
-      showToast('Dashboard dikunci dan sesi Admin ditutup.');
+      sessionStorage.removeItem(ADMIN_SESSION_KEY);
     } catch {
-      showToast('Gagal keluar dari sesi Admin.', 'error');
+      // Ignore storage failures
     }
+    setIsAdminLoggedIn(false);
+    setActiveTab('form');
+    showToast('Anda telah keluar (Logout) dari Dashboard Admin.');
   };
 
   const handleCopyShareLink = async () => {
@@ -134,10 +110,10 @@ function AppContent() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      {/* Three-Zone Top Navigation Bar */}
+      {/* Header without Bagikan Survei button; shows Logout when admin is logged in */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30 no-print">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Brand wordmark */}
+          {/* Brand wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('form')}
@@ -155,7 +131,7 @@ function AppContent() {
             </span>
           </button>
 
-          {/* Zone 2: Clean text navigation */}
+          {/* Navigation Links */}
           <nav className="flex items-center gap-6 text-sm font-semibold">
             <button
               type="button"
@@ -181,17 +157,19 @@ function AppContent() {
             </button>
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="hidden sm:flex items-center shrink-0">
-            <button
-              type="button"
-              onClick={handleCopyShareLink}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-900 text-white text-xs font-bold hover:bg-blue-950 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Link2 className="w-3.5 h-3.5" />
-              Bagikan Survei
-            </button>
-          </div>
+          {/* Logout button shown only when Admin is logged in */}
+          {isAdminLoggedIn && (
+            <div className="flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={handleAdminLogout}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold hover:bg-rose-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Logout
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -201,15 +179,13 @@ function AppContent() {
           <SurveyForm schoolLogo={schoolLogo} onShowToast={showToast} />
         ) : (
           <DashboardTab
-            user={user}
-            isAdmin={isAdmin}
-            authLoading={authLoading}
+            isAdminLoggedIn={isAdminLoggedIn}
+            onAdminLoginSuccess={handleAdminLoginSuccess}
+            onAdminLogout={handleAdminLogout}
             responses={responses}
             responsesLoading={responsesLoading}
             schoolLogo={schoolLogo}
             onSchoolLogoChange={setSchoolLogo}
-            onAdminLogin={handleAdminLogin}
-            onAdminLogout={handleAdminLogout}
             onCopyShareLink={handleCopyShareLink}
             onShowToast={showToast}
           />

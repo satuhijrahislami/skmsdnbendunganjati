@@ -11,6 +11,8 @@ import {
 import { Bar } from 'react-chartjs-2';
 import {
   Download,
+  Eye,
+  EyeOff,
   Image as ImageIcon,
   Link2,
   Lock,
@@ -22,7 +24,6 @@ import {
   Search,
   Undo2,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
 import {
   buildSampleResponses,
   calculateIkmSummary,
@@ -48,16 +49,45 @@ import { EditResponseModal } from './EditResponseModal';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend);
 
+const DEFAULT_ADMIN_USERNAME = 'admin';
+const DEFAULT_ADMIN_PASS_HASH =
+  'ac9689e2272427085e35b9d3e3e8bed88cb3434828b43b86fc0596cad4c6e270';
+
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  return '';
+}
+
+async function verifyAdminCredentials(username: string, password: string): Promise<boolean> {
+  const expectedUser = (import.meta.env.VITE_ADMIN_USERNAME || DEFAULT_ADMIN_USERNAME).trim();
+  if (username.trim() !== expectedUser) {
+    return false;
+  }
+  const envPass = import.meta.env.VITE_ADMIN_PASSWORD;
+  if (envPass) {
+    return password === envPass;
+  }
+  const hash = await sha256Hex(password);
+  if (hash) {
+    return hash === DEFAULT_ADMIN_PASS_HASH;
+  }
+  return false;
+}
+
 interface DashboardTabProps {
-  user: User | null;
-  isAdmin: boolean;
-  authLoading: boolean;
+  isAdminLoggedIn: boolean;
+  onAdminLoginSuccess: () => void;
+  onAdminLogout: () => void;
   responses: SurveyResponse[];
   responsesLoading: boolean;
   schoolLogo: string;
   onSchoolLogoChange: (nextLogo: string) => void;
-  onAdminLogin: () => Promise<void>;
-  onAdminLogout: () => Promise<void>;
   onCopyShareLink: () => void;
   onShowToast: (message: string, variant?: 'success' | 'error') => void;
 }
@@ -128,19 +158,23 @@ async function compressLogoFile(file: File): Promise<string> {
 }
 
 export const DashboardTab: React.FC<DashboardTabProps> = ({
-  user,
-  isAdmin,
-  authLoading,
+  isAdminLoggedIn,
+  onAdminLoginSuccess,
+  onAdminLogout,
   responses,
   responsesLoading,
   schoolLogo,
   onSchoolLogoChange,
-  onAdminLogin,
-  onAdminLogout,
   onCopyShareLink,
   onShowToast,
 }) => {
   const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+
   const [editingItem, setEditingItem] = useState<SurveyResponse | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [isAddingSamples, setIsAddingSamples] = useState(false);
@@ -235,6 +269,24 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       year: 'numeric',
     });
 
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    setIsLoggingIn(true);
+    try {
+      const ok = await verifyAdminCredentials(username, password);
+      if (!ok) {
+        setLoginError('Username atau password salah. Silakan periksa kembali.');
+        return;
+      }
+      setUsername('');
+      setPassword('');
+      onAdminLoginSuccess();
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
   const handleAddSampleData = async () => {
     if (isAddingSamples) return;
     setIsAddingSamples(true);
@@ -255,10 +307,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !user) return;
+    if (!file) return;
     try {
       const compressed = await compressLogoFile(file);
-      await saveSchoolLogo(compressed, user.uid);
+      await saveSchoolLogo(compressed, 'admin');
       onSchoolLogoChange(compressed);
       onShowToast('Logo sekolah berhasil diperbarui di Firebase.');
     } catch (err) {
@@ -268,9 +320,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   };
 
   const handleResetLogo = async () => {
-    if (!user) return;
     try {
-      await saveSchoolLogo(DEFAULT_SCHOOL_LOGO, user.uid);
+      await saveSchoolLogo(DEFAULT_SCHOOL_LOGO, 'admin');
       onSchoolLogoChange(DEFAULT_SCHOOL_LOGO);
       onShowToast('Logo sekolah dikembalikan ke logo awal.');
     } catch (err) {
@@ -386,59 +437,86 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     }
   };
 
-  // Admin Gate if not authenticated or not authorized admin
-  if (authLoading) {
+  // Username & Password Admin Gate (no email login required)
+  if (!isAdminLoggedIn) {
     return (
-      <section className="max-w-md mx-auto py-12">
-        <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center shadow-sm space-y-3">
-          <p className="text-sm font-semibold text-slate-700">Memeriksa sesi admin...</p>
-        </div>
-      </section>
-    );
-  }
-
-  if (!user || !isAdmin) {
-    return (
-      <section className="max-w-lg mx-auto py-10">
-        <div className="bg-white rounded-2xl border border-slate-200 p-7 shadow-sm space-y-5 text-center">
-          <div className="w-12 h-12 mx-auto rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-900">
-            <Lock className="w-6 h-6" />
-          </div>
-          <div className="space-y-2">
-            <h2 className="text-lg font-extrabold text-blue-950">
-              Akses Dashboard Analisis SKM Terkunci
-            </h2>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              Demi menjaga kerahasiaan data nama responden dan masukan masyarakat, dashboard hanya
-              dapat diakses oleh Admin SDN Bendunganjati menggunakan akun Google terverifikasi.
+      <section className="max-w-md mx-auto py-8">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6">
+          <div className="text-center space-y-2">
+            <div className="w-12 h-12 mx-auto rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-900">
+              <Lock className="w-6 h-6" />
+            </div>
+            <h2 className="text-lg font-extrabold text-blue-950">Login Admin Dashboard SKM</h2>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Masukkan username dan password admin SDN Bendunganjati untuk melihat analisis IKM dan
+              mengelola data responden.
             </p>
           </div>
 
-          {user && !isAdmin ? (
-            <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-xs text-rose-800 space-y-3">
-              <p>
-                Akun <strong>{user.email}</strong> tidak terdaftar sebagai Admin sekolah. Silakan
-                keluar dan masuk menggunakan akun Admin yang berwenang.
-              </p>
-              <button
-                type="button"
-                onClick={onAdminLogout}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold hover:bg-slate-900 cursor-pointer"
+          <form onSubmit={handleLoginSubmit} className="space-y-4">
+            <div>
+              <label
+                htmlFor="admin-username"
+                className="block text-xs font-bold text-slate-700 mb-1.5"
               >
-                <LogOut className="w-4 h-4" />
-                Keluar dari Akun Ini
-              </button>
+                Username Admin
+              </label>
+              <input
+                id="admin-username"
+                type="text"
+                required
+                autoComplete="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Masukkan username"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
+              />
             </div>
-          ) : (
+
+            <div>
+              <label
+                htmlFor="admin-password"
+                className="block text-xs font-bold text-slate-700 mb-1.5"
+              >
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="admin-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Masukkan password"
+                  className="w-full rounded-xl border border-slate-300 pl-3.5 pr-10 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {loginError && (
+              <p className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                {loginError}
+              </p>
+            )}
+
             <button
-              type="button"
-              onClick={onAdminLogin}
-              className="inline-flex items-center justify-center gap-2.5 w-full sm:w-auto px-6 py-3 rounded-xl blue-gradient text-white text-sm font-bold shadow-sm hover:brightness-110 transition cursor-pointer"
+              type="submit"
+              disabled={isLoggingIn}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl blue-gradient text-white text-sm font-bold shadow-sm hover:brightness-110 disabled:opacity-60 transition cursor-pointer"
             >
               <LogIn className="w-4 h-4" />
-              Masuk dengan Google (Admin Sekolah)
+              {isLoggingIn ? 'Memverifikasi...' : 'Masuk ke Dashboard'}
             </button>
-          )}
+          </form>
         </div>
       </section>
     );
@@ -476,8 +554,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         <div>
           <h2 className="text-lg font-extrabold text-blue-950">Dashboard Analisis SKM Otomatis</h2>
           <p className="text-xs text-slate-500">
-            Terhubung langsung dengan Firebase Firestore · Memperbarui otomatis saat data masuk,
-            diubah, atau dihapus.
+            Sinkronisasi otomatis dengan Firebase Firestore setiap ada responden mengisi survei.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -547,10 +624,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           <button
             type="button"
             onClick={onAdminLogout}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold hover:bg-slate-900 transition cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold hover:bg-rose-800 transition cursor-pointer whitespace-nowrap"
           >
-            <Lock className="w-3.5 h-3.5" />
-            Kunci Dashboard
+            <LogOut className="w-3.5 h-3.5" />
+            Logout
           </button>
         </div>
       </div>
