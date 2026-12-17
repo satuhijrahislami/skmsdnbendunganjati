@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { LogOut } from 'lucide-react';
-import { DashboardTab } from './components/DashboardTab';
+import { DashboardTab, KopSuratState } from './components/DashboardTab';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SurveyForm } from './components/SurveyForm';
 import {
@@ -15,7 +14,7 @@ import {
   subscribeQuestions,
   subscribeResponses,
 } from './services/surveyService';
-import { SurveyQuestion, SurveyResponse } from './types/survey';
+import { SchoolSignatories, SurveyQuestion, SurveyResponse } from './types/survey';
 
 type ActiveTab = 'form' | 'dashboard';
 
@@ -29,6 +28,16 @@ const ADMIN_SESSION_KEY = 'skm_admin_logged_in';
 function AppContent() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('form');
   const [schoolLogo, setSchoolLogo] = useState<string>(DEFAULT_SCHOOL_LOGO);
+  const [kopSurat, setKopSurat] = useState<KopSuratState>({
+    dataUrl: '',
+    fileName: '',
+    aspectRatio: 4,
+  });
+  const [signatories, setSignatories] = useState<SchoolSignatories>({
+    principalName: '',
+    principalNip: '',
+    committeeName: '',
+  });
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem(ADMIN_SESSION_KEY) === 'true';
@@ -52,7 +61,7 @@ function AppContent() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Startup connection check, public school logo fetch, & live questionnaire subscriptions
+  // Startup connection check, public school logo/kop fetch, & live questionnaire subscriptions
   useEffect(() => {
     testConnection();
     fetchSchoolSetting()
@@ -60,9 +69,21 @@ function AppContent() {
         if (setting.logoData) {
           setSchoolLogo(setting.logoData);
         }
+        if (setting.kopSuratData) {
+          setKopSurat({
+            dataUrl: setting.kopSuratData,
+            fileName: setting.kopSuratName || 'Kop surat kustom',
+            aspectRatio: setting.kopSuratRatio || 4,
+          });
+        }
+        setSignatories({
+          principalName: setting.principalName || '',
+          principalNip: setting.principalNip || '',
+          committeeName: setting.committeeName || '',
+        });
       })
       .catch(() => {
-        // Keep default logo if initial read fails
+        // Keep defaults if initial read fails
       });
 
     const unsubscribeIndicators = subscribeIndicators(
@@ -134,7 +155,7 @@ function AppContent() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      {/* Header without Bagikan Survei button; shows Logout when admin is logged in */}
+      {/* Clean Header without Logout or Bagikan Survei button */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30 no-print">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
           {/* Brand wordmark */}
@@ -180,20 +201,6 @@ function AppContent() {
               Dashboard Analisis
             </button>
           </nav>
-
-          {/* Logout button shown only when Admin is logged in */}
-          {isAdminLoggedIn && (
-            <div className="flex items-center shrink-0">
-              <button
-                type="button"
-                onClick={handleAdminLogout}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold hover:bg-rose-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Logout
-              </button>
-            </div>
-          )}
         </div>
       </header>
 
@@ -216,7 +223,11 @@ function AppContent() {
             indicators={indicators}
             questions={questions}
             schoolLogo={schoolLogo}
+            kopSurat={kopSurat}
+            signatories={signatories}
             onSchoolLogoChange={setSchoolLogo}
+            onKopSuratChange={setKopSurat}
+            onSignatoriesChange={setSignatories}
             onCopyShareLink={handleCopyShareLink}
             onShowToast={showToast}
           />

@@ -158,7 +158,7 @@
     },
     "SchoolSetting": {
       "title": "SchoolSetting",
-      "description": "Pengaturan identitas dan logo sekolah SDN Bendunganjati.",
+      "description": "Pengaturan identitas, logo, dan kop surat sekolah SDN Bendunganjati.",
       "type": "object",
       "properties": {
         "schoolName": {
@@ -175,6 +175,35 @@
           "type": "string",
           "maxLength": 200000,
           "description": "Data URL atau path logo sekolah terkompresi"
+        },
+        "kopSuratData": {
+          "type": "string",
+          "maxLength": 450000,
+          "description": "Data URL gambar kop surat resmi untuk ekspor PDF"
+        },
+        "kopSuratName": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Nama file kop surat yang diunggah"
+        },
+        "kopSuratRatio": {
+          "type": "number",
+          "description": "Rasio lebar/tinggi gambar kop surat"
+        },
+        "principalName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Nama Kepala Sekolah untuk blok tanda tangan laporan"
+        },
+        "principalNip": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "NIP Kepala Sekolah untuk blok tanda tangan laporan"
+        },
+        "committeeName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Nama Ketua Komite Sekolah untuk blok tanda tangan laporan"
         },
         "updatedAt": {
           "type": "string",

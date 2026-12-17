@@ -96,10 +96,21 @@ service cloud.firestore {
 
     function isValidSchoolSetting(data) {
       return data.keys().hasAll(['schoolName', 'surveyTitle', 'logoData', 'updatedAt', 'updatedBy'])
-        && data.keys().hasOnly(['schoolName', 'surveyTitle', 'logoData', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly([
+          'schoolName', 'surveyTitle', 'logoData',
+          'kopSuratData', 'kopSuratName', 'kopSuratRatio',
+          'principalName', 'principalNip', 'committeeName',
+          'updatedAt', 'updatedBy'
+        ])
         && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 120
         && data.surveyTitle is string && data.surveyTitle.size() >= 1 && data.surveyTitle.size() <= 200
         && data.logoData is string && data.logoData.size() <= 200000
+        && (!('kopSuratData' in data) || (data.kopSuratData is string && data.kopSuratData.size() <= 450000))
+        && (!('kopSuratName' in data) || (data.kopSuratName is string && data.kopSuratName.size() <= 160))
+        && (!('kopSuratRatio' in data) || (data.kopSuratRatio is number && data.kopSuratRatio > 0 && data.kopSuratRatio <= 30))
+        && (!('principalName' in data) || (data.principalName is string && data.principalName.size() <= 120))
+        && (!('principalNip' in data) || (data.principalNip is string && data.principalNip.size() <= 60))
+        && (!('committeeName' in data) || (data.committeeName is string && data.committeeName.size() <= 120))
         && data.updatedAt is timestamp
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
     }
@@ -156,7 +167,7 @@ service cloud.firestore {
       allow delete: if isValidId(responseId) && existing().nama is string;
     }
 
-    // School settings (logo, title)
+    // School settings (logo, kop surat, title)
     match /settings/{settingId} {
       allow get: if isValidId(settingId) && settingId == 'school';
       allow create: if isValidId(settingId)
@@ -168,7 +179,10 @@ service cloud.firestore {
         && isValidSchoolSetting(incoming())
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'schoolName', 'surveyTitle', 'logoData', 'updatedAt', 'updatedBy'
+          'schoolName', 'surveyTitle', 'logoData',
+          'kopSuratData', 'kopSuratName', 'kopSuratRatio',
+          'principalName', 'principalNip', 'committeeName',
+          'updatedAt', 'updatedBy'
         ]);
     }
   }

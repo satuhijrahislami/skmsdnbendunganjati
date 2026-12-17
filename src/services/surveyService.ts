@@ -28,13 +28,16 @@ import {
   MAX_FEEDBACK_LENGTH,
   MAX_LOGO_DATA_LENGTH,
   MAX_NAME_LENGTH,
+  MAX_NIP_LENGTH,
   MAX_OPTION_LENGTH,
   MAX_OPTIONS_COUNT,
   MAX_QUESTION_LENGTH,
+  MAX_SIGNATORY_NAME_LENGTH,
   MAX_WAKTU_LENGTH,
   MIN_OPTIONS_COUNT,
   RESPONDENT_STATUSES,
   SchoolSetting,
+  SchoolSignatories,
   STUDENT_CLASSES,
   SurveyQuestion,
   SurveyQuestionPayload,
@@ -329,6 +332,12 @@ export async function fetchSchoolSetting(): Promise<SchoolSetting> {
         schoolName: data.schoolName || DEFAULT_SCHOOL_NAME,
         surveyTitle: data.surveyTitle || DEFAULT_SURVEY_TITLE,
         logoData: data.logoData || DEFAULT_SCHOOL_LOGO,
+        kopSuratData: typeof data.kopSuratData === 'string' ? data.kopSuratData : '',
+        kopSuratName: typeof data.kopSuratName === 'string' ? data.kopSuratName : '',
+        kopSuratRatio: typeof data.kopSuratRatio === 'number' ? data.kopSuratRatio : undefined,
+        principalName: typeof data.principalName === 'string' ? data.principalName : '',
+        principalNip: typeof data.principalNip === 'string' ? data.principalNip : '',
+        committeeName: typeof data.committeeName === 'string' ? data.committeeName : '',
         updatedAt: data.updatedAt ?? null,
         updatedBy: data.updatedBy || '',
       };
@@ -337,6 +346,11 @@ export async function fetchSchoolSetting(): Promise<SchoolSetting> {
       schoolName: DEFAULT_SCHOOL_NAME,
       surveyTitle: DEFAULT_SURVEY_TITLE,
       logoData: DEFAULT_SCHOOL_LOGO,
+      kopSuratData: '',
+      kopSuratName: '',
+      principalName: '',
+      principalNip: '',
+      committeeName: '',
       updatedBy: '',
     };
   } catch (error) {
@@ -350,13 +364,99 @@ export async function saveSchoolLogo(logoData: string, updatedBy = 'admin'): Pro
   }
   const path = `${SETTINGS_COLLECTION}/${SCHOOL_SETTING_ID}`;
   try {
-    await setDoc(doc(db, SETTINGS_COLLECTION, SCHOOL_SETTING_ID), {
-      schoolName: DEFAULT_SCHOOL_NAME,
-      surveyTitle: DEFAULT_SURVEY_TITLE,
-      logoData,
-      updatedAt: serverTimestamp(),
-      updatedBy: updatedBy.slice(0, 128) || 'admin',
-    });
+    await setDoc(
+      doc(db, SETTINGS_COLLECTION, SCHOOL_SETTING_ID),
+      {
+        schoolName: DEFAULT_SCHOOL_NAME,
+        surveyTitle: DEFAULT_SURVEY_TITLE,
+        logoData,
+        updatedAt: serverTimestamp(),
+        updatedBy: updatedBy.slice(0, 128) || 'admin',
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveKopSurat(
+  kopSuratData: string,
+  kopSuratName: string,
+  kopSuratRatio: number,
+  currentLogoData: string,
+  updatedBy = 'admin'
+): Promise<void> {
+  const path = `${SETTINGS_COLLECTION}/${SCHOOL_SETTING_ID}`;
+  try {
+    await setDoc(
+      doc(db, SETTINGS_COLLECTION, SCHOOL_SETTING_ID),
+      {
+        schoolName: DEFAULT_SCHOOL_NAME,
+        surveyTitle: DEFAULT_SURVEY_TITLE,
+        logoData: currentLogoData || DEFAULT_SCHOOL_LOGO,
+        kopSuratData,
+        kopSuratName: kopSuratName.slice(0, 160),
+        kopSuratRatio: Math.min(30, Math.max(0.1, Number(kopSuratRatio) || 4)),
+        updatedAt: serverTimestamp(),
+        updatedBy: updatedBy.slice(0, 128) || 'admin',
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function clearKopSurat(currentLogoData: string, updatedBy = 'admin'): Promise<void> {
+  const path = `${SETTINGS_COLLECTION}/${SCHOOL_SETTING_ID}`;
+  try {
+    await setDoc(
+      doc(db, SETTINGS_COLLECTION, SCHOOL_SETTING_ID),
+      {
+        schoolName: DEFAULT_SCHOOL_NAME,
+        surveyTitle: DEFAULT_SURVEY_TITLE,
+        logoData: currentLogoData || DEFAULT_SCHOOL_LOGO,
+        kopSuratData: '',
+        kopSuratName: '',
+        kopSuratRatio: 4,
+        updatedAt: serverTimestamp(),
+        updatedBy: updatedBy.slice(0, 128) || 'admin',
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveSchoolSignatories(
+  signatories: SchoolSignatories,
+  currentLogoData: string,
+  updatedBy = 'admin'
+): Promise<SchoolSignatories> {
+  const clean: SchoolSignatories = {
+    principalName: clampString(signatories.principalName || '', MAX_SIGNATORY_NAME_LENGTH),
+    principalNip: clampString(signatories.principalNip || '', MAX_NIP_LENGTH),
+    committeeName: clampString(signatories.committeeName || '', MAX_SIGNATORY_NAME_LENGTH),
+  };
+  const path = `${SETTINGS_COLLECTION}/${SCHOOL_SETTING_ID}`;
+  try {
+    await setDoc(
+      doc(db, SETTINGS_COLLECTION, SCHOOL_SETTING_ID),
+      {
+        schoolName: DEFAULT_SCHOOL_NAME,
+        surveyTitle: DEFAULT_SURVEY_TITLE,
+        logoData: currentLogoData || DEFAULT_SCHOOL_LOGO,
+        principalName: clean.principalName,
+        principalNip: clean.principalNip,
+        committeeName: clean.committeeName,
+        updatedAt: serverTimestamp(),
+        updatedBy: updatedBy.slice(0, 128) || 'admin',
+      },
+      { merge: true }
+    );
+    return clean;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

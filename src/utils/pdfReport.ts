@@ -1,12 +1,15 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { IkmSummary, SurveyQuestion, SurveyResponse } from '../types/survey';
+import { IkmSummary, SchoolSignatories, SurveyQuestion, SurveyResponse } from '../types/survey';
 
 interface PdfReportInput {
   summary: IkmSummary;
   responses: SurveyResponse[];
   questions: SurveyQuestion[];
   schoolLogo: string;
+  kopSuratData?: string;
+  kopSuratRatio?: number;
+  signatories?: SchoolSignatories;
   chartCanvas?: HTMLCanvasElement | null;
 }
 
@@ -16,7 +19,7 @@ export interface GeneratedPdfResult {
   download: () => void;
 }
 
-function getLogoFormat(dataUrl: string): 'PNG' | 'JPEG' | null {
+function getImageFormat(dataUrl: string): 'PNG' | 'JPEG' | null {
   if (dataUrl.startsWith('data:image/png')) return 'PNG';
   if (dataUrl.startsWith('data:image/jpeg') || dataUrl.startsWith('data:image/jpg')) return 'JPEG';
   return null;
@@ -27,55 +30,89 @@ export function generateSkmPdfReport({
   responses,
   questions,
   schoolLogo,
+  kopSuratData,
+  kopSuratRatio,
+  signatories,
   chartCanvas,
 }: PdfReportInput): GeneratedPdfResult {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
-  const marginX = 14;
-  let cursorY = 14;
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginTop = 10; // 1 cm
+  const marginBottom = 10; // 1 cm
+  const marginLeft = 10; // 1 cm
+  const marginRight = 10; // 1 cm
+  const tableMargin = {
+    top: marginTop,
+    bottom: marginBottom,
+    left: marginLeft,
+    right: marginRight,
+  };
+  const contentWidth = pageWidth - marginLeft - marginRight;
+  let cursorY = marginTop;
 
-  // Kop Resmi Laporan
-  const logoFormat = getLogoFormat(schoolLogo);
-  if (logoFormat) {
+  const kopFormat = kopSuratData ? getImageFormat(kopSuratData) : null;
+
+  if (kopSuratData && kopFormat) {
+    // Render uploaded Kop Surat full width preserving aspect ratio
+    const ratio = kopSuratRatio && kopSuratRatio > 0 ? kopSuratRatio : 4;
+    const rawHeight = contentWidth / ratio;
+    const renderHeight = Math.min(48, Math.max(18, rawHeight));
+    const renderWidth = Math.min(contentWidth, renderHeight * ratio);
+    const offsetX = marginLeft + (contentWidth - renderWidth) / 2;
+
     try {
-      doc.addImage(schoolLogo, logoFormat, marginX, cursorY, 16, 16);
+      doc.addImage(kopSuratData, kopFormat, offsetX, cursorY, renderWidth, renderHeight);
+      cursorY += renderHeight + 4;
     } catch {
-      // Ignore if custom logo image cannot be embedded
+      // Fallback spacing if image embed fails
     }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(23, 37, 84);
+    doc.text('LAPORAN SURVEI KEPUASAN MASYARAKAT (SKM)', pageWidth / 2, cursorY + 2, {
+      align: 'center',
+    });
+    cursorY += 8;
+  } else {
+    // Default Kop Resmi Laporan
+    const logoFormat = getImageFormat(schoolLogo);
+    if (logoFormat) {
+      try {
+        doc.addImage(schoolLogo, logoFormat, marginLeft, cursorY, 16, 16);
+      } catch {
+        // Ignore if custom logo image cannot be embedded
+      }
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(71, 85, 105);
+    doc.text('LAPORAN RESMI EVALUASI PENDIDIKAN', pageWidth / 2, cursorY + 4, { align: 'center' });
+
+    doc.setFontSize(13);
+    doc.setTextColor(23, 37, 84);
+    doc.text('LAPORAN SURVEI KEPUASAN MASYARAKAT (SKM)', pageWidth / 2, cursorY + 10, {
+      align: 'center',
+    });
+
+    doc.setFontSize(11);
+    doc.setTextColor(217, 119, 6);
+    doc.text('SDN BENDUNGANJATI', pageWidth / 2, cursorY + 15.5, { align: 'center' });
+
+    cursorY += 19;
+    doc.setDrawColor(30, 58, 138);
+    doc.setLineWidth(0.7);
+    doc.line(marginLeft, cursorY, pageWidth - marginRight, cursorY);
+    cursorY += 6;
   }
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.setTextColor(71, 85, 105);
-  doc.text('LAPORAN RESMI EVALUASI PENDIDIKAN', pageWidth / 2, cursorY + 4, { align: 'center' });
-
-  doc.setFontSize(13);
-  doc.setTextColor(23, 37, 84);
-  doc.text('LAPORAN SURVEI KEPUASAN MASYARAKAT (SKM)', pageWidth / 2, cursorY + 10, {
-    align: 'center',
-  });
-
-  doc.setFontSize(11);
-  doc.setTextColor(217, 119, 6);
-  doc.text('SDN BENDUNGANJATI', pageWidth / 2, cursorY + 15.5, { align: 'center' });
-
-  const nowStr = new Date().toLocaleString('id-ID');
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(100, 116, 139);
-  doc.text(`Dicetak pada: ${nowStr}`, pageWidth / 2, cursorY + 20.5, { align: 'center' });
-
-  cursorY += 23;
-  doc.setDrawColor(30, 58, 138);
-  doc.setLineWidth(0.7);
-  doc.line(marginX, cursorY, pageWidth - marginX, cursorY);
-  cursorY += 6;
 
   // A. Identitas Sekolah & Ringkasan Hasil
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(23, 37, 84);
-  doc.text('A. IDENTITAS SEKOLAH & RINGKASAN CAPAIAN IKM', marginX, cursorY);
+  doc.text('A. IDENTITAS SEKOLAH & RINGKASAN CAPAIAN IKM', marginLeft, cursorY);
   cursorY += 5;
 
   doc.setFont('helvetica', 'normal');
@@ -83,20 +120,20 @@ export function generateSkmPdfReport({
   doc.setTextColor(30, 41, 59);
   doc.text(
     'Nama Sekolah: SDN Bendunganjati  |  Metode: IKM = (Total Skor / Skor Maksimal) x 100',
-    marginX,
+    marginLeft,
     cursorY
   );
   cursorY += 4.5;
   doc.text(
     'Kategori: 88,31-100 = Sangat Baik | 76,61-88,30 = Baik | 65,00-76,60 = Kurang Baik | <65,00 = Tidak Baik',
-    marginX,
+    marginLeft,
     cursorY
   );
   cursorY += 5;
 
   autoTable(doc, {
     startY: cursorY,
-    margin: { left: marginX, right: marginX },
+    margin: tableMargin,
     head: [['Total Responden', 'Nilai IKM Sekolah', 'Kategori Mutu', 'Rata-rata Skor (1-4)']],
     body: [
       [
@@ -119,12 +156,12 @@ export function generateSkmPdfReport({
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(23, 37, 84);
-  doc.text('B. RINCIAN ANALISIS 10 INDIKATOR PELAYANAN', marginX, cursorY);
+  doc.text('B. RINCIAN ANALISIS 10 INDIKATOR PELAYANAN', marginLeft, cursorY);
   cursorY += 3;
 
   autoTable(doc, {
     startY: cursorY,
-    margin: { left: marginX, right: marginX },
+    margin: tableMargin,
     head: [['Kode', 'Indikator Pelayanan', 'Valid', 'Rata-rata', 'Nilai IKM', 'Kategori']],
     body: summary.indicators.map((ind) => [
       ind.code,
@@ -152,16 +189,16 @@ export function generateSkmPdfReport({
   if (chartCanvas) {
     try {
       const chartImg = chartCanvas.toDataURL('image/png', 1.0);
-      if (cursorY > 210) {
+      if (cursorY > pageHeight - marginBottom - 56) {
         doc.addPage();
-        cursorY = 16;
+        cursorY = marginTop;
       }
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
       doc.setTextColor(23, 37, 84);
-      doc.text('C. GRAFIK NILAI IKM PER INDIKATOR (U1-U10)', marginX, cursorY);
+      doc.text('C. GRAFIK NILAI IKM PER INDIKATOR (U1-U10)', marginLeft, cursorY);
       cursorY += 3;
-      doc.addImage(chartImg, 'PNG', marginX, cursorY, pageWidth - marginX * 2, 48);
+      doc.addImage(chartImg, 'PNG', marginLeft, cursorY, contentWidth, 48);
       cursorY += 54;
     } catch {
       // Skip chart image if unavailable
@@ -169,19 +206,19 @@ export function generateSkmPdfReport({
   }
 
   // D. Data Nama Responden
-  if (cursorY > 230) {
+  if (cursorY > pageHeight - marginBottom - 35) {
     doc.addPage();
-    cursorY = 16;
+    cursorY = marginTop;
   }
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(23, 37, 84);
-  doc.text('D. DATA RESPONDEN SURVEI', marginX, cursorY);
+  doc.text('D. DATA RESPONDEN SURVEI', marginLeft, cursorY);
   cursorY += 3;
 
   autoTable(doc, {
     startY: cursorY,
-    margin: { left: marginX, right: marginX },
+    margin: tableMargin,
     head: [['No', 'Nama Responden', 'Status', 'Kelas', 'Penilaian Umum', 'Waktu']],
     body:
       responses.length > 0
@@ -206,19 +243,19 @@ export function generateSkmPdfReport({
 
   // E. Rekap Pertanyaan Kuisioner Tambahan (jika ada)
   if (questions.length > 0) {
-    if (cursorY > 235) {
+    if (cursorY > pageHeight - marginBottom - 35) {
       doc.addPage();
-      cursorY = 16;
+      cursorY = marginTop;
     }
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10);
     doc.setTextColor(23, 37, 84);
-    doc.text('E. REKAP PERTANYAAN KUISIONER TAMBAHAN', marginX, cursorY);
+    doc.text('E. REKAP PERTANYAAN KUISIONER TAMBAHAN', marginLeft, cursorY);
     cursorY += 3;
 
     autoTable(doc, {
       startY: cursorY,
-      margin: { left: marginX, right: marginX },
+      margin: tableMargin,
       head: [['No', 'Pertanyaan', 'Distribusi Jawaban Responden']],
       body: questions.map((q, idx) => {
         const counts = q.options.map((opt) => {
@@ -242,19 +279,19 @@ export function generateSkmPdfReport({
   const saranList = responses.filter(
     (r) => r.saran_puas?.trim() || r.saran_perbaikan?.trim() || r.saran_harapan?.trim()
   );
-  if (cursorY > 235) {
+  if (cursorY > pageHeight - marginBottom - 35) {
     doc.addPage();
-    cursorY = 16;
+    cursorY = marginTop;
   }
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(23, 37, 84);
-  doc.text('F. RINGKASAN KRITIK, SARAN & HARAPAN MASYARAKAT', marginX, cursorY);
+  doc.text('F. RINGKASAN KRITIK, SARAN & HARAPAN MASYARAKAT', marginLeft, cursorY);
   cursorY += 3;
 
   autoTable(doc, {
     startY: cursorY,
-    margin: { left: marginX, right: marginX },
+    margin: tableMargin,
     head: [['No', 'Responden', 'Masukan / Saran / Harapan']],
     body:
       saranList.length > 0
@@ -278,12 +315,12 @@ export function generateSkmPdfReport({
   cursorY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 12;
 
   // Blok Tanda Tangan Resmi
-  if (cursorY > 250) {
+  if (cursorY > pageHeight - marginBottom - 30) {
     doc.addPage();
-    cursorY = 20;
+    cursorY = marginTop + 4;
   }
-  const leftColX = marginX + 36;
-  const rightColX = pageWidth - marginX - 36;
+  const leftColX = marginLeft + 36;
+  const rightColX = pageWidth - marginRight - 36;
   const signDate =
     'Bendunganjati, ' +
     new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -300,8 +337,23 @@ export function generateSkmPdfReport({
   doc.text('Kepala SDN Bendunganjati', rightColX, cursorY, { align: 'center' });
 
   cursorY += 18;
-  doc.text('( ........................................ )', leftColX, cursorY, { align: 'center' });
-  doc.text('( ........................................ )', rightColX, cursorY, { align: 'center' });
+  const committeeText = signatories?.committeeName?.trim()
+    ? signatories.committeeName.trim()
+    : '( ........................................ )';
+  const principalText = signatories?.principalName?.trim()
+    ? signatories.principalName.trim()
+    : '( ........................................ )';
+  const principalNipText = signatories?.principalNip?.trim()
+    ? `NIP. ${signatories.principalNip.trim()}`
+    : '';
+
+  doc.text(committeeText, leftColX, cursorY, { align: 'center' });
+  doc.text(principalText, rightColX, cursorY, { align: 'center' });
+  if (principalNipText) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.text(principalNipText, rightColX, cursorY + 4.2, { align: 'center' });
+  }
 
   const filename = `Laporan_SKM_SDN_Bendunganjati_${new Date().toISOString().slice(0, 10)}.pdf`;
   const blob = doc.output('blob');

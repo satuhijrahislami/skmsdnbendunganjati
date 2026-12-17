@@ -76,10 +76,22 @@ export interface SurveyResponse extends SurveyResponsePayload {
   updatedAt?: Timestamp | null;
 }
 
+export interface SchoolSignatories {
+  principalName: string;
+  principalNip: string;
+  committeeName: string;
+}
+
 export interface SchoolSetting {
   schoolName: string;
   surveyTitle: string;
   logoData: string;
+  kopSuratData?: string;
+  kopSuratName?: string;
+  kopSuratRatio?: number;
+  principalName?: string;
+  principalNip?: string;
+  committeeName?: string;
   updatedAt?: Timestamp | null;
   updatedBy: string;
 }
@@ -110,7 +122,10 @@ export const MAX_NAME_LENGTH = 100;
 export const MAX_FEEDBACK_LENGTH = 1000;
 export const MAX_WAKTU_LENGTH = 64;
 export const MAX_LOGO_DATA_LENGTH = 200000;
+export const MAX_KOP_DATA_LENGTH = 450000;
 export const MAX_QUESTION_LENGTH = 300;
 export const MAX_OPTION_LENGTH = 120;
+export const MAX_SIGNATORY_NAME_LENGTH = 120;
+export const MAX_NIP_LENGTH = 60;
 export const MIN_OPTIONS_COUNT = 2;
 export const MAX_OPTIONS_COUNT = 6;

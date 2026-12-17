@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarElement,
   CategoryScale,
@@ -14,6 +14,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  FileUp,
   Image as ImageIcon,
   Link2,
   ListPlus,
@@ -24,9 +25,11 @@ import {
   Plus,
   Printer,
   RotateCcw,
+  Save,
   Search,
   Trash2,
   Undo2,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
@@ -35,10 +38,13 @@ import {
   IndicatorMeta,
 } from '../constants/indicators';
 import {
+  clearKopSurat,
   createSurveyResponse,
   deleteSurveyQuestion,
   deleteSurveyResponse,
+  saveKopSurat,
   saveSchoolLogo,
+  saveSchoolSignatories,
   updateSurveyResponse,
 } from '../services/surveyService';
 import {
@@ -46,13 +52,17 @@ import {
   IkmCategory,
   IndicatorKey,
   IndicatorScores,
+  MAX_NIP_LENGTH,
+  MAX_SIGNATORY_NAME_LENGTH,
   RESPONDENT_STATUSES,
   RespondentStatus,
+  SchoolSignatories,
   STUDENT_CLASSES,
   StudentClass,
   SurveyQuestion,
   SurveyResponse,
 } from '../types/survey';
+import { processKopSuratFile } from '../utils/kopSuratProcessor';
 import { GeneratedPdfResult, generateSkmPdfReport } from '../utils/pdfReport';
 import { EditResponseModal } from './EditResponseModal';
 import { QuestionManagerModal } from './QuestionManagerModal';
@@ -90,6 +100,12 @@ async function verifyAdminCredentials(username: string, password: string): Promi
   return false;
 }
 
+export interface KopSuratState {
+  dataUrl: string;
+  fileName: string;
+  aspectRatio?: number;
+}
+
 interface DashboardTabProps {
   isAdminLoggedIn: boolean;
   onAdminLoginSuccess: () => void;
@@ -99,7 +115,11 @@ interface DashboardTabProps {
   indicators: IndicatorMeta[];
   questions: SurveyQuestion[];
   schoolLogo: string;
+  kopSurat: KopSuratState;
+  signatories: SchoolSignatories;
   onSchoolLogoChange: (nextLogo: string) => void;
+  onKopSuratChange: (nextKop: KopSuratState) => void;
+  onSignatoriesChange: (nextSignatories: SchoolSignatories) => void;
   onCopyShareLink: () => void;
   onShowToast: (message: string, variant?: 'success' | 'error') => void;
 }
@@ -178,11 +198,16 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   indicators,
   questions,
   schoolLogo,
+  kopSurat,
+  signatories,
   onSchoolLogoChange,
+  onKopSuratChange,
+  onSignatoriesChange,
   onCopyShareLink,
   onShowToast,
 }) => {
   const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const kopInputRef = useRef<HTMLInputElement | null>(null);
   const chartContainerRef = useRef<HTMLDivElement | null>(null);
 
   const [username, setUsername] = useState('');
@@ -190,6 +215,19 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+
+  const [isUploadingKop, setIsUploadingKop] = useState(false);
+  const [showSignatoryMenu, setShowSignatoryMenu] = useState(true);
+  const [principalName, setPrincipalName] = useState(signatories.principalName);
+  const [principalNip, setPrincipalNip] = useState(signatories.principalNip);
+  const [committeeName, setCommitteeName] = useState(signatories.committeeName);
+  const [isSavingSignatories, setIsSavingSignatories] = useState(false);
+
+  useEffect(() => {
+    setPrincipalName(signatories.principalName);
+    setPrincipalNip(signatories.principalNip);
+    setCommitteeName(signatories.committeeName);
+  }, [signatories]);
 
   const [editingItem, setEditingItem] = useState<SurveyResponse | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
@@ -284,7 +322,6 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     [summary.indicators]
   );
 
-  const nowStr = new Date().toLocaleString('id-ID');
   const signDateStr =
     'Bendunganjati, ' +
     new Date().toLocaleDateString('id-ID', {
@@ -349,6 +386,69 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     }
   };
 
+  const handleKopSuratUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsUploadingKop(true);
+    try {
+      const processed = await processKopSuratFile(file);
+      await saveKopSurat(
+        processed.dataUrl,
+        processed.fileName,
+        processed.aspectRatio,
+        schoolLogo,
+        'admin'
+      );
+      onKopSuratChange({
+        dataUrl: processed.dataUrl,
+        fileName: processed.fileName,
+        aspectRatio: processed.aspectRatio,
+      });
+      onShowToast(`Kop surat "${processed.fileName}" berhasil disimpan untuk ekspor PDF.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengunggah kop surat.';
+      onShowToast(msg, 'error');
+    } finally {
+      setIsUploadingKop(false);
+    }
+  };
+
+  const handleClearKopSurat = async () => {
+    try {
+      await clearKopSurat(schoolLogo, 'admin');
+      onKopSuratChange({ dataUrl: '', fileName: '', aspectRatio: 4 });
+      onShowToast('Kop surat dikembalikan ke kop bawaan.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menghapus kop surat.';
+      onShowToast(msg, 'error');
+    }
+  };
+
+  const handleSaveSignatories = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingSignatories(true);
+    try {
+      const saved = await saveSchoolSignatories(
+        {
+          principalName,
+          principalNip,
+          committeeName,
+        },
+        schoolLogo,
+        'admin'
+      );
+      onSignatoriesChange(saved);
+      onShowToast('Data Nama Kepala Sekolah, NIP, dan Komite Sekolah berhasil disimpan.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan data pejabat penandatangan.';
+      onShowToast(msg, 'error');
+    } finally {
+      setIsSavingSignatories(false);
+    }
+  };
+
   const handleExportCsv = () => {
     if (responses.length === 0) {
       onShowToast('Belum ada data responden untuk diekspor.', 'error');
@@ -410,6 +510,13 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         responses,
         questions,
         schoolLogo,
+        kopSuratData: kopSurat.dataUrl || undefined,
+        kopSuratRatio: kopSurat.aspectRatio,
+        signatories: {
+          principalName: principalName.trim(),
+          principalNip: principalNip.trim(),
+          committeeName: committeeName.trim(),
+        },
         chartCanvas,
       });
       result.download();
@@ -590,118 +697,273 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     <section id="tab-dashboard" className="space-y-6">
       {/* Kop Resmi Khusus Cetak / PDF */}
       <div className="hidden print:block text-center border-b-2 border-blue-900 pb-4 mb-4">
-        <div className="flex items-center justify-center gap-4 mb-2">
-          <img
-            id="print-logo"
-            src={schoolLogo}
-            alt="Logo SDN Bendunganjati"
-            referrerPolicy="no-referrer"
-            className="w-16 h-16 object-contain"
-          />
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-              Laporan Resmi Evaluasi Pendidikan
-            </p>
-            <h1 className="text-xl font-extrabold text-blue-950">
+        {kopSurat.dataUrl ? (
+          <div className="space-y-2">
+            <img
+              src={kopSurat.dataUrl}
+              alt="Kop Surat SDN Bendunganjati"
+              referrerPolicy="no-referrer"
+              className="w-full max-h-40 object-contain mx-auto"
+            />
+            <h1 className="text-lg font-extrabold text-blue-950">
               LAPORAN SURVEI KEPUASAN MASYARAKAT (SKM)
             </h1>
-            <h2 className="text-lg font-bold text-amber-600">SDN BENDUNGANJATI</h2>
           </div>
-        </div>
-        <p className="text-xs text-slate-600 mt-1" id="print-date">
-          Dicetak pada: {nowStr}
-        </p>
+        ) : (
+          <div className="flex items-center justify-center gap-4">
+            <img
+              id="print-logo"
+              src={schoolLogo}
+              alt="Logo SDN Bendunganjati"
+              referrerPolicy="no-referrer"
+              className="w-16 h-16 object-contain"
+            />
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                Laporan Resmi Evaluasi Pendidikan
+              </p>
+              <h1 className="text-xl font-extrabold text-blue-950">
+                LAPORAN SURVEI KEPUASAN MASYARAKAT (SKM)
+              </h1>
+              <h2 className="text-lg font-bold text-amber-600">SDN BENDUNGANJATI</h2>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Bar Aksi Dashboard */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 no-print">
-        <div>
-          <h2 className="text-lg font-extrabold text-blue-950">Dashboard Analisis SKM Otomatis</h2>
-          <p className="text-xs text-slate-500">
-            Sinkronisasi otomatis dengan Firebase Firestore setiap ada responden mengisi survei.
-          </p>
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3 no-print">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-extrabold text-blue-950">Dashboard Analisis SKM Otomatis</h2>
+            <p className="text-xs text-slate-500">
+              Sinkronisasi otomatis dengan Firebase Firestore setiap ada responden mengisi survei.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={openAddCustomQuestionModal}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold hover:bg-blue-100 transition cursor-pointer whitespace-nowrap"
+            >
+              <ListPlus className="w-3.5 h-3.5" />
+              Tambah Soal Kuesioner
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openEditIndicatorModal()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-50 text-sky-900 border border-sky-200 text-xs font-bold hover:bg-sky-100 transition cursor-pointer whitespace-nowrap"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              Edit Soal Kuesioner
+            </button>
+
+            <button
+              type="button"
+              onClick={() => logoInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 text-amber-900 border border-amber-300 text-xs font-bold hover:bg-amber-100 transition cursor-pointer whitespace-nowrap"
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              Ganti Logo
+            </button>
+            <input
+              ref={logoInputRef}
+              type="file"
+              id="logo-upload-input"
+              accept="image/*"
+              className="hidden"
+              onChange={handleLogoUpload}
+            />
+
+            <button
+              type="button"
+              onClick={handleResetLogo}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold hover:bg-slate-200 transition cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset Logo
+            </button>
+
+            <button
+              type="button"
+              onClick={() => kopInputRef.current?.click()}
+              disabled={isUploadingKop}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-violet-50 text-violet-900 border border-violet-200 text-xs font-bold hover:bg-violet-100 disabled:opacity-60 transition cursor-pointer whitespace-nowrap"
+            >
+              <FileUp className="w-3.5 h-3.5" />
+              {isUploadingKop ? 'Memproses Kop...' : 'Upload Kop Surat'}
+            </button>
+            <input
+              ref={kopInputRef}
+              type="file"
+              id="kop-upload-input"
+              className="hidden"
+              onChange={handleKopSuratUpload}
+            />
+
+            {kopSurat.dataUrl && (
+              <button
+                type="button"
+                onClick={handleClearKopSurat}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold hover:bg-slate-200 transition cursor-pointer whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Hapus Kop
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowSignatoryMenu((prev) => !prev)}
+              aria-expanded={showSignatoryMenu}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                showSignatoryMenu
+                  ? 'bg-teal-100 text-teal-950 border-teal-300'
+                  : 'bg-teal-50 text-teal-900 border-teal-200 hover:bg-teal-100'
+              }`}
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              Kepala Sekolah & Komite
+            </button>
+
+            <button
+              type="button"
+              onClick={onCopyShareLink}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200 text-xs font-bold hover:bg-indigo-100 transition cursor-pointer whitespace-nowrap"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              Salin Link
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Ekspor Excel (CSV)
+            </button>
+
+            <button
+              type="button"
+              onClick={handleGeneratePdfReport}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl gold-gradient text-blue-950 text-xs font-extrabold hover:brightness-105 transition shadow-sm cursor-pointer whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Cetak / PDF Laporan
+            </button>
+
+            <button
+              type="button"
+              onClick={onAdminLogout}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold hover:bg-rose-800 transition cursor-pointer whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Logout
+            </button>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={openAddCustomQuestionModal}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold hover:bg-blue-100 transition cursor-pointer whitespace-nowrap"
-          >
-            <ListPlus className="w-3.5 h-3.5" />
-            Tambah Soal Kuesioner
-          </button>
 
-          <button
-            type="button"
-            onClick={() => openEditIndicatorModal()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-50 text-sky-900 border border-sky-200 text-xs font-bold hover:bg-sky-100 transition cursor-pointer whitespace-nowrap"
-          >
-            <Pencil className="w-3.5 h-3.5" />
-            Edit Soal Kuesioner
-          </button>
+        {/* Status Kop Surat PDF Aktif */}
+        {kopSurat.dataUrl && (
+          <div className="border-t border-slate-100 pt-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <img
+                src={kopSurat.dataUrl}
+                alt="Pratinjau Kop Surat"
+                referrerPolicy="no-referrer"
+                className="h-10 max-w-[200px] object-contain border border-slate-200 rounded-lg bg-white p-1"
+              />
+              <div className="text-xs">
+                <p className="font-bold text-blue-950">Kop Surat PDF Aktif</p>
+                <p className="text-slate-500">{kopSurat.fileName || 'Kop surat kustom'}</p>
+              </div>
+            </div>
+          </div>
+        )}
 
-          <button
-            type="button"
-            onClick={() => logoInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 text-amber-900 border border-amber-300 text-xs font-bold hover:bg-amber-100 transition cursor-pointer whitespace-nowrap"
+        {/* Menu Form Isian Nama Kepala Sekolah, NIP, dan Nama Komite Sekolah */}
+        {showSignatoryMenu && (
+          <form
+            onSubmit={handleSaveSignatories}
+            className="border-t border-slate-100 pt-3 space-y-3"
           >
-            <ImageIcon className="w-3.5 h-3.5" />
-            Ganti Logo
-          </button>
-          <input
-            ref={logoInputRef}
-            type="file"
-            id="logo-upload-input"
-            accept="image/*"
-            className="hidden"
-            onChange={handleLogoUpload}
-          />
-
-          <button
-            type="button"
-            onClick={handleResetLogo}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold hover:bg-slate-200 transition cursor-pointer whitespace-nowrap"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset Logo
-          </button>
-
-          <button
-            type="button"
-            onClick={onCopyShareLink}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200 text-xs font-bold hover:bg-indigo-100 transition cursor-pointer whitespace-nowrap"
-          >
-            <Link2 className="w-3.5 h-3.5" />
-            Salin Link
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition cursor-pointer whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Ekspor Excel (CSV)
-          </button>
-
-          <button
-            type="button"
-            onClick={handleGeneratePdfReport}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl gold-gradient text-blue-950 text-xs font-extrabold hover:brightness-105 transition shadow-sm cursor-pointer whitespace-nowrap"
-          >
-            <FileText className="w-3.5 h-3.5" />
-            Cetak / PDF Laporan
-          </button>
-
-          <button
-            type="button"
-            onClick={onAdminLogout}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold hover:bg-rose-800 transition cursor-pointer whitespace-nowrap"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Logout
-          </button>
-        </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-extrabold text-blue-950 uppercase tracking-wide">
+                  Form Penandatangan Laporan (Kepala Sekolah &amp; Komite Sekolah)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Isian ini otomatis dicantumkan pada kolom tanda tangan halaman cetak dan ekspor PDF.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label
+                  htmlFor="input-principal-name"
+                  className="block text-xs font-bold text-slate-700 mb-1"
+                >
+                  Nama Kepala Sekolah
+                </label>
+                <input
+                  id="input-principal-name"
+                  type="text"
+                  maxLength={MAX_SIGNATORY_NAME_LENGTH}
+                  value={principalName}
+                  onChange={(e) => setPrincipalName(e.target.value)}
+                  placeholder="Contoh: Drs. Ahmad Fauzi, M.Pd."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="input-principal-nip"
+                  className="block text-xs font-bold text-slate-700 mb-1"
+                >
+                  NIP Kepala Sekolah
+                </label>
+                <input
+                  id="input-principal-nip"
+                  type="text"
+                  maxLength={MAX_NIP_LENGTH}
+                  value={principalNip}
+                  onChange={(e) => setPrincipalNip(e.target.value)}
+                  placeholder="Contoh: 19700101 200003 1 001"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 font-mono-tabular focus:outline-none focus:ring-2 focus:ring-blue-700"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="input-committee-name"
+                  className="block text-xs font-bold text-slate-700 mb-1"
+                >
+                  Nama Komite Sekolah
+                </label>
+                <input
+                  id="input-committee-name"
+                  type="text"
+                  maxLength={MAX_SIGNATORY_NAME_LENGTH}
+                  value={committeeName}
+                  onChange={(e) => setCommitteeName(e.target.value)}
+                  placeholder="Contoh: H. Bambang Sutrisno"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={isSavingSignatories}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl blue-gradient text-white text-xs font-bold shadow-sm hover:brightness-110 disabled:opacity-60 transition cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {isSavingSignatories ? 'Menyimpan...' : 'Simpan Kepala Sekolah & Komite'}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* Ringkasan KPI */}
@@ -1135,13 +1397,20 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           <p>Mengetahui,</p>
           <p className="font-bold mt-1">Ketua Komite Sekolah</p>
           <div className="h-16" />
-          <p className="font-bold underline">( ........................................ )</p>
+          <p className="font-bold underline">
+            {committeeName.trim() || '( ........................................ )'}
+          </p>
         </div>
         <div>
           <p id="print-sign-date">{signDateStr}</p>
           <p className="font-bold mt-1">Kepala SDN Bendunganjati</p>
           <div className="h-16" />
-          <p className="font-bold underline">( ........................................ )</p>
+          <p className="font-bold underline">
+            {principalName.trim() || '( ........................................ )'}
+          </p>
+          {principalNip.trim() && (
+            <p className="text-slate-700 mt-0.5">NIP. {principalNip.trim()}</p>
+          )}
         </div>
       </div>
 
