@@ -1,0 +1,867 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  BarElement,
+  CategoryScale,
+  Chart as ChartJS,
+  Legend,
+  LinearScale,
+  Title,
+  Tooltip,
+} from 'chart.js';
+import { Bar } from 'react-chartjs-2';
+import {
+  Download,
+  Image as ImageIcon,
+  Link2,
+  Lock,
+  LogIn,
+  LogOut,
+  Plus,
+  Printer,
+  RotateCcw,
+  Search,
+  Undo2,
+} from 'lucide-react';
+import { User } from 'firebase/auth';
+import {
+  buildSampleResponses,
+  calculateIkmSummary,
+  DEFAULT_SCHOOL_LOGO,
+  SURVEY_INDICATORS,
+} from '../constants/indicators';
+import {
+  createSurveyResponse,
+  deleteSurveyResponse,
+  saveSchoolLogo,
+  updateSurveyResponse,
+} from '../services/surveyService';
+import {
+  GeneralRating,
+  IkmCategory,
+  RESPONDENT_STATUSES,
+  RespondentStatus,
+  STUDENT_CLASSES,
+  StudentClass,
+  SurveyResponse,
+} from '../types/survey';
+import { EditResponseModal } from './EditResponseModal';
+
+ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend);
+
+interface DashboardTabProps {
+  user: User | null;
+  isAdmin: boolean;
+  authLoading: boolean;
+  responses: SurveyResponse[];
+  responsesLoading: boolean;
+  schoolLogo: string;
+  onSchoolLogoChange: (nextLogo: string) => void;
+  onAdminLogin: () => Promise<void>;
+  onAdminLogout: () => Promise<void>;
+  onCopyShareLink: () => void;
+  onShowToast: (message: string, variant?: 'success' | 'error') => void;
+}
+
+function getCategoryTextClass(category: IkmCategory): string {
+  switch (category) {
+    case 'Sangat Baik':
+      return 'text-emerald-700 font-bold';
+    case 'Baik':
+      return 'text-blue-700 font-bold';
+    case 'Kurang Baik':
+      return 'text-amber-700 font-bold';
+    case 'Tidak Baik':
+      return 'text-rose-700 font-bold';
+    default:
+      return 'text-slate-500 font-medium';
+  }
+}
+
+function getBarColor(ikm: number): string {
+  if (ikm >= 88.31) return '#059669';
+  if (ikm >= 76.61) return '#1d4ed8';
+  if (ikm >= 65.0) return '#d97706';
+  return '#dc2626';
+}
+
+function escapeCsvCell(val: unknown): string {
+  const str = String(val ?? '');
+  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+async function compressLogoFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format gambar tidak valid.'));
+      img.onload = () => {
+        const maxDim = 240;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas tidak tersedia.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const pngData = canvas.toDataURL('image/png');
+        if (pngData.length <= 180000) {
+          resolve(pngData);
+          return;
+        }
+        const jpgData = canvas.toDataURL('image/jpeg', 0.82);
+        resolve(jpgData);
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export const DashboardTab: React.FC<DashboardTabProps> = ({
+  user,
+  isAdmin,
+  authLoading,
+  responses,
+  responsesLoading,
+  schoolLogo,
+  onSchoolLogoChange,
+  onAdminLogin,
+  onAdminLogout,
+  onCopyShareLink,
+  onShowToast,
+}) => {
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const [editingItem, setEditingItem] = useState<SurveyResponse | null>(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [isAddingSamples, setIsAddingSamples] = useState(false);
+  const [lastDeleted, setLastDeleted] = useState<SurveyResponse | null>(null);
+
+  // Filters for respondent table
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('Semua');
+  const [classFilter, setClassFilter] = useState<string>('Semua');
+
+  const summary = useMemo(() => calculateIkmSummary(responses), [responses]);
+
+  const filteredResponses = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return responses.filter((item) => {
+      if (statusFilter !== 'Semua' && item.status !== statusFilter) return false;
+      if (classFilter !== 'Semua' && item.kelas !== classFilter) return false;
+      if (q) {
+        const haystack =
+          `${item.nama} ${item.status} ${item.kelas} ${item.penilaian_umum}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [responses, searchQuery, statusFilter, classFilter]);
+
+  const saranList = useMemo(
+    () =>
+      responses.filter(
+        (r) => r.saran_puas?.trim() || r.saran_perbaikan?.trim() || r.saran_harapan?.trim()
+      ),
+    [responses]
+  );
+
+  const chartData = useMemo(
+    () => ({
+      labels: summary.indicators.map((ind) => ind.code),
+      datasets: [
+        {
+          label: 'Nilai IKM (0–100)',
+          data: summary.indicators.map((ind) => Number(ind.ikmValue.toFixed(2))),
+          backgroundColor: summary.indicators.map((ind) => getBarColor(ind.ikmValue)),
+          borderRadius: 6,
+          maxBarThickness: 42,
+        },
+      ],
+    }),
+    [summary.indicators]
+  );
+
+  const chartOptions = useMemo(
+    () => ({
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            title: (items: { dataIndex: number }[]) => {
+              const idx = items[0]?.dataIndex ?? 0;
+              const ind = summary.indicators[idx];
+              return ind ? `${ind.code} · ${ind.label}` : '';
+            },
+            label: (ctx: { parsed: { y: number | null } }) => {
+              const val = ctx.parsed.y ?? 0;
+              return `Nilai IKM: ${val.toFixed(2)}`;
+            },
+          },
+        },
+      },
+      scales: {
+        y: {
+          min: 0,
+          max: 100,
+          ticks: { stepSize: 20 },
+          grid: { color: 'rgba(148, 163, 184, 0.2)' },
+        },
+        x: {
+          grid: { display: false },
+        },
+      },
+    }),
+    [summary.indicators]
+  );
+
+  const nowStr = new Date().toLocaleString('id-ID');
+  const signDateStr =
+    'Bendunganjati, ' +
+    new Date().toLocaleDateString('id-ID', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+
+  const handleAddSampleData = async () => {
+    if (isAddingSamples) return;
+    setIsAddingSamples(true);
+    try {
+      const samples = buildSampleResponses();
+      for (const sample of samples) {
+        await createSurveyResponse(sample);
+      }
+      onShowToast('3 data uji responden berhasil ditambahkan ke Firebase.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menambah data uji.';
+      onShowToast(msg, 'error');
+    } finally {
+      setIsAddingSamples(false);
+    }
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !user) return;
+    try {
+      const compressed = await compressLogoFile(file);
+      await saveSchoolLogo(compressed, user.uid);
+      onSchoolLogoChange(compressed);
+      onShowToast('Logo sekolah berhasil diperbarui di Firebase.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memperbarui logo.';
+      onShowToast(msg, 'error');
+    }
+  };
+
+  const handleResetLogo = async () => {
+    if (!user) return;
+    try {
+      await saveSchoolLogo(DEFAULT_SCHOOL_LOGO, user.uid);
+      onSchoolLogoChange(DEFAULT_SCHOOL_LOGO);
+      onShowToast('Logo sekolah dikembalikan ke logo awal.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mereset logo.';
+      onShowToast(msg, 'error');
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (responses.length === 0) {
+      onShowToast('Belum ada data responden untuk diekspor.', 'error');
+      return;
+    }
+
+    const headers = [
+      'No',
+      'Nama Responden',
+      'Status',
+      'Kelas',
+      ...SURVEY_INDICATORS.map((ind) => `${ind.code} (${ind.title})`),
+      'Penilaian Umum',
+      'Hal Memuaskan',
+      'Saran Perbaikan',
+      'Harapan',
+      'Waktu Pengisian',
+    ];
+
+    const rows = responses.map((r, idx) => [
+      idx + 1,
+      r.nama,
+      r.status,
+      r.kelas,
+      ...SURVEY_INDICATORS.map((ind) => r.scores?.[ind.key] ?? 0),
+      r.penilaian_umum,
+      r.saran_puas,
+      r.saran_perbaikan,
+      r.saran_harapan,
+      r.waktu,
+    ]);
+
+    const csvLines = [headers, ...rows]
+      .map((row) => row.map(escapeCsvCell).join(','))
+      .join('\r\n');
+
+    const blob = new Blob(['\uFEFF' + csvLines], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `SKM_SDN_Bendunganjati_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    onShowToast('File Excel (CSV) berhasil diunduh.');
+  };
+
+  const handleSaveEdit = async (
+    id: string,
+    updated: {
+      nama: string;
+      status: RespondentStatus;
+      kelas: StudentClass;
+      penilaian_umum: GeneralRating;
+      saran_perbaikan: string;
+    }
+  ) => {
+    setIsSavingEdit(true);
+    try {
+      await updateSurveyResponse(id, updated);
+      setEditingItem(null);
+      onShowToast('Data responden berhasil diperbarui.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memperbarui data.';
+      onShowToast(msg, 'error');
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleDelete = async (item: SurveyResponse) => {
+    try {
+      await deleteSurveyResponse(item.id);
+      setLastDeleted(item);
+      onShowToast("Data dihapus. Klik 'Undo Hapus' jika ingin mengembalikan.");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menghapus data.';
+      onShowToast(msg, 'error');
+    }
+  };
+
+  const handleUndoDelete = async () => {
+    if (!lastDeleted) return;
+    const itemToRestore = lastDeleted;
+    setLastDeleted(null);
+    try {
+      await createSurveyResponse({
+        nama: itemToRestore.nama,
+        status: itemToRestore.status,
+        kelas: itemToRestore.kelas,
+        scores: itemToRestore.scores,
+        penilaian_umum: itemToRestore.penilaian_umum,
+        saran_puas: itemToRestore.saran_puas,
+        saran_perbaikan: itemToRestore.saran_perbaikan,
+        saran_harapan: itemToRestore.saran_harapan,
+        waktu: itemToRestore.waktu,
+        isSample: itemToRestore.isSample,
+      });
+      onShowToast('Data responden berhasil dikembalikan.');
+    } catch (err) {
+      setLastDeleted(itemToRestore);
+      const msg = err instanceof Error ? err.message : 'Gagal mengembalikan data.';
+      onShowToast(msg, 'error');
+    }
+  };
+
+  // Admin Gate if not authenticated or not authorized admin
+  if (authLoading) {
+    return (
+      <section className="max-w-md mx-auto py-12">
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center shadow-sm space-y-3">
+          <p className="text-sm font-semibold text-slate-700">Memeriksa sesi admin...</p>
+        </div>
+      </section>
+    );
+  }
+
+  if (!user || !isAdmin) {
+    return (
+      <section className="max-w-lg mx-auto py-10">
+        <div className="bg-white rounded-2xl border border-slate-200 p-7 shadow-sm space-y-5 text-center">
+          <div className="w-12 h-12 mx-auto rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-900">
+            <Lock className="w-6 h-6" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-lg font-extrabold text-blue-950">
+              Akses Dashboard Analisis SKM Terkunci
+            </h2>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Demi menjaga kerahasiaan data nama responden dan masukan masyarakat, dashboard hanya
+              dapat diakses oleh Admin SDN Bendunganjati menggunakan akun Google terverifikasi.
+            </p>
+          </div>
+
+          {user && !isAdmin ? (
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-xs text-rose-800 space-y-3">
+              <p>
+                Akun <strong>{user.email}</strong> tidak terdaftar sebagai Admin sekolah. Silakan
+                keluar dan masuk menggunakan akun Admin yang berwenang.
+              </p>
+              <button
+                type="button"
+                onClick={onAdminLogout}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold hover:bg-slate-900 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                Keluar dari Akun Ini
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onAdminLogin}
+              className="inline-flex items-center justify-center gap-2.5 w-full sm:w-auto px-6 py-3 rounded-xl blue-gradient text-white text-sm font-bold shadow-sm hover:brightness-110 transition cursor-pointer"
+            >
+              <LogIn className="w-4 h-4" />
+              Masuk dengan Google (Admin Sekolah)
+            </button>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section id="tab-dashboard" className="space-y-6">
+      {/* Kop Resmi Khusus Cetak / PDF */}
+      <div className="hidden print:block text-center border-b-2 border-blue-900 pb-4 mb-4">
+        <div className="flex items-center justify-center gap-4 mb-2">
+          <img
+            id="print-logo"
+            src={schoolLogo}
+            alt="Logo SDN Bendunganjati"
+            referrerPolicy="no-referrer"
+            className="w-16 h-16 object-contain"
+          />
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+              Laporan Resmi Evaluasi Pendidikan
+            </p>
+            <h1 className="text-xl font-extrabold text-blue-950">
+              LAPORAN SURVEI KEPUASAN MASYARAKAT (SKM)
+            </h1>
+            <h2 className="text-lg font-bold text-amber-600">SDN BENDUNGANJATI</h2>
+          </div>
+        </div>
+        <p className="text-xs text-slate-600 mt-1" id="print-date">
+          Dicetak pada: {nowStr}
+        </p>
+      </div>
+
+      {/* Bar Aksi Dashboard */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 no-print">
+        <div>
+          <h2 className="text-lg font-extrabold text-blue-950">Dashboard Analisis SKM Otomatis</h2>
+          <p className="text-xs text-slate-500">
+            Terhubung langsung dengan Firebase Firestore · Memperbarui otomatis saat data masuk,
+            diubah, atau dihapus.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={handleAddSampleData}
+            disabled={isAddingSamples}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold hover:bg-blue-100 disabled:opacity-60 transition cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {isAddingSamples ? 'Menambah...' : 'Tambah Data Uji'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => logoInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 text-amber-900 border border-amber-300 text-xs font-bold hover:bg-amber-100 transition cursor-pointer whitespace-nowrap"
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            Ganti Logo
+          </button>
+          <input
+            ref={logoInputRef}
+            type="file"
+            id="logo-upload-input"
+            accept="image/*"
+            className="hidden"
+            onChange={handleLogoUpload}
+          />
+
+          <button
+            type="button"
+            onClick={handleResetLogo}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold hover:bg-slate-200 transition cursor-pointer whitespace-nowrap"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Reset Logo
+          </button>
+
+          <button
+            type="button"
+            onClick={onCopyShareLink}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200 text-xs font-bold hover:bg-indigo-100 transition cursor-pointer whitespace-nowrap"
+          >
+            <Link2 className="w-3.5 h-3.5" />
+            Salin Link
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Ekspor Excel (CSV)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl gold-gradient text-blue-950 text-xs font-extrabold hover:brightness-105 transition shadow-sm cursor-pointer whitespace-nowrap"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            Cetak / PDF Laporan
+          </button>
+
+          <button
+            type="button"
+            onClick={onAdminLogout}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold hover:bg-slate-900 transition cursor-pointer whitespace-nowrap"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            Kunci Dashboard
+          </button>
+        </div>
+      </div>
+
+      {/* Ringkasan KPI */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm print-shadow-none">
+          <p className="text-xs font-medium text-slate-500">Total Responden</p>
+          <p id="kpi-total" className="text-2xl font-extrabold text-blue-950 font-mono-tabular mt-1">
+            {summary.totalResponses}
+          </p>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm print-shadow-none">
+          <p className="text-xs font-medium text-slate-500">Nilai IKM Sekolah</p>
+          <p className="text-2xl font-extrabold text-blue-950 font-mono-tabular mt-1">
+            {summary.overallIkm.toFixed(2)}
+          </p>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm print-shadow-none">
+          <p className="text-xs font-medium text-slate-500">Kategori Mutu (Grade)</p>
+          <p className={`text-xl mt-1.5 ${getCategoryTextClass(summary.overallCategory)}`}>
+            {summary.overallGrade !== '-'
+              ? `${summary.overallGrade} · ${summary.overallCategory}`
+              : summary.overallCategory}
+          </p>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm print-shadow-none">
+          <p className="text-xs font-medium text-slate-500">Rata-rata Skor (1–4)</p>
+          <p className="text-2xl font-extrabold text-blue-950 font-mono-tabular mt-1">
+            {summary.overallAverage.toFixed(2)}
+          </p>
+        </div>
+      </div>
+
+      {/* Informasi Identitas & Ringkasan Laporan Khusus Cetak PDF */}
+      <div className="hidden print:block bg-white rounded-2xl border border-slate-300 p-4 space-y-2 text-xs text-slate-800">
+        <h3 className="font-bold text-blue-950 text-sm uppercase">
+          A. Identitas Sekolah & Metodologi
+        </h3>
+        <p>
+          <strong>Nama Sekolah:</strong> SDN Bendunganjati &nbsp;|&nbsp;{' '}
+          <strong>Judul Survei:</strong> Survei Kepuasan Masyarakat Terhadap Pelayanan Pendidikan
+          SDN Bendunganjati
+        </p>
+        <p>
+          <strong>Metode Penghitungan:</strong> IKM = (Total Skor Diperoleh / Total Skor Maksimal)
+          × 100. Jawaban &ldquo;Tidak Tahu/Tidak Pernah Mengalami&rdquo; dikecualikan dari
+          perhitungan.
+        </p>
+        <p>
+          <strong>Kategori Interpretasi:</strong> 88,31–100,00 = Sangat Baik | 76,61–88,30 = Baik |
+          65,00–76,60 = Kurang Baik | 25,00–64,99 = Tidak Baik.
+        </p>
+      </div>
+
+      {/* Grafik Analisis 10 Indikator */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 print-shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h3 className="font-bold text-blue-950 text-sm">
+              Grafik Nilai IKM per Indikator Pelayanan (U1–U10)
+            </h3>
+            <p className="text-xs text-slate-500">
+              Skala 0–100 berdasarkan jawaban valid responden (nilai 1–4).
+            </p>
+          </div>
+          <div className="flex items-center gap-3 text-xs text-slate-600">
+            <span>Hijau: ≥ 88,31</span>
+            <span aria-hidden="true">·</span>
+            <span>Biru: 76,61–88,30</span>
+            <span aria-hidden="true">·</span>
+            <span>Kuning: 65,00–76,60</span>
+            <span aria-hidden="true">·</span>
+            <span>Merah: &lt; 65,00</span>
+          </div>
+        </div>
+        <div className="h-64 w-full">
+          <Bar data={chartData} options={chartOptions} />
+        </div>
+      </div>
+
+      {/* Tabel Rincian 10 Indikator */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print-shadow-none">
+        <div className="p-4 border-b border-slate-100 bg-slate-50">
+          <h3 className="font-bold text-blue-950 text-sm">
+            Rincian Analisis 10 Indikator Pelayanan
+          </h3>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-left">
+            <thead className="bg-blue-900 text-white text-xs uppercase">
+              <tr>
+                <th className="px-4 py-3 text-center">Kode</th>
+                <th className="px-4 py-3">Indikator Pelayanan</th>
+                <th className="px-4 py-3 text-center">Jawaban Valid</th>
+                <th className="px-4 py-3 text-center">Rata-rata</th>
+                <th className="px-4 py-3 text-center">Nilai IKM</th>
+                <th className="px-4 py-3 text-center">Kategori</th>
+              </tr>
+            </thead>
+            <tbody id="tabel-indikator" className="divide-y divide-slate-200">
+              {summary.indicators.map((ind) => (
+                <tr key={ind.key} className="hover:bg-slate-50">
+                  <td className="px-4 py-2.5 text-center font-mono-tabular font-bold text-blue-950 text-xs">
+                    {ind.code}
+                  </td>
+                  <td className="px-4 py-2.5 text-xs sm:text-sm text-slate-800 font-medium">
+                    {ind.label}
+                  </td>
+                  <td className="px-4 py-2.5 text-center font-mono-tabular text-xs text-slate-700">
+                    {ind.validCount}
+                  </td>
+                  <td className="px-4 py-2.5 text-center font-mono-tabular text-xs text-slate-700">
+                    {ind.validCount > 0 ? ind.averageScore.toFixed(2) : '-'}
+                  </td>
+                  <td className="px-4 py-2.5 text-center font-mono-tabular font-bold text-xs text-blue-950">
+                    {ind.validCount > 0 ? ind.ikmValue.toFixed(2) : '-'}
+                  </td>
+                  <td className={`px-4 py-2.5 text-center text-xs ${getCategoryTextClass(ind.category)}`}>
+                    {ind.category}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Tabel Data Nama Responden & Aksi (Edit, Hapus, Undo) */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print-shadow-none">
+        <div className="p-4 border-b border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-bold text-blue-950 text-sm">Data Nama Responden</h3>
+            <p className="text-xs text-slate-500">
+              Daftar responden yang telah mengisi survei beserta tombol kelola data (Edit, Hapus,
+              Undo).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 no-print">
+            {lastDeleted && (
+              <button
+                type="button"
+                id="btn-undo-delete"
+                onClick={handleUndoDelete}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold hover:bg-amber-200 transition cursor-pointer whitespace-nowrap"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                Undo Hapus
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Filter Bar */}
+        <div className="p-3 border-b border-slate-100 bg-white flex flex-wrap items-center gap-2.5 no-print">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari nama responden..."
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white text-slate-700"
+          >
+            <option value="Semua">Semua Status</option>
+            {RESPONDENT_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+          <select
+            value={classFilter}
+            onChange={(e) => setClassFilter(e.target.value)}
+            className="rounded-xl border border-slate-200 px-3 py-2 text-xs bg-white text-slate-700"
+          >
+            <option value="Semua">Semua Kelas</option>
+            {STUDENT_CLASSES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-left">
+            <thead className="bg-blue-900 text-white text-xs uppercase">
+              <tr>
+                <th className="px-4 py-3 text-center">No</th>
+                <th className="px-4 py-3">Nama Responden</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Kelas</th>
+                <th className="px-4 py-3">Penilaian Umum</th>
+                <th className="px-4 py-3">Waktu</th>
+                <th className="px-4 py-3 text-center no-print">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="tabel-responden" className="divide-y divide-slate-200">
+              {responsesLoading ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-6 text-center text-slate-400 text-xs">
+                    Memuat data responden dari Firebase...
+                  </td>
+                </tr>
+              ) : filteredResponses.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-6 text-center text-slate-400 text-xs">
+                    {responses.length === 0
+                      ? 'Belum ada data responden. Bagikan tautan survei atau klik "Tambah Data Uji".'
+                      : 'Tidak ada data responden yang cocok dengan filter.'}
+                  </td>
+                </tr>
+              ) : (
+                filteredResponses.map((r, idx) => (
+                  <tr key={r.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-2.5 text-center text-xs font-mono-tabular text-slate-500">
+                      {idx + 1}
+                    </td>
+                    <td className="px-4 py-2.5 font-semibold text-blue-950 text-xs sm:text-sm">
+                      {r.nama || 'Tanpa Nama'}
+                    </td>
+                    <td className="px-4 py-2.5 text-xs text-slate-700">{r.status || '-'}</td>
+                    <td className="px-4 py-2.5 text-xs text-slate-700">{r.kelas || '-'}</td>
+                    <td className="px-4 py-2.5 text-xs text-slate-700">
+                      {r.penilaian_umum || '-'}
+                    </td>
+                    <td className="px-4 py-2.5 text-xs font-mono-tabular text-slate-500">
+                      {r.waktu || '-'}
+                    </td>
+                    <td className="px-4 py-2.5 text-center no-print whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => setEditingItem(r)}
+                        className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold hover:bg-blue-100 mr-1.5 cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(r)}
+                        className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold hover:bg-rose-100 cursor-pointer"
+                      >
+                        Hapus
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Ringkasan Kritik & Saran (Tampil di Layar & Cetak PDF) */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm print-shadow-none">
+        <h3 className="font-bold text-blue-950 text-sm mb-3">
+          Ringkasan Kritik, Saran & Harapan Masyarakat
+        </h3>
+        <div id="print-saran-list" className="space-y-2.5 text-xs text-slate-700">
+          {saranList.length === 0 ? (
+            <p className="text-slate-400">Belum ada kritik dan saran tertulis.</p>
+          ) : (
+            saranList.slice(0, 20).map((r, i) => (
+              <p key={r.id} className="border-b border-slate-100 pb-2 last:border-b-0">
+                <strong className="text-blue-950">
+                  {i + 1}. {r.nama || 'Responden'} ({r.status || '-'}):
+                </strong>{' '}
+                {r.saran_puas ? `Puas: ${r.saran_puas}. ` : ''}
+                {r.saran_perbaikan ? `Perbaikan: ${r.saran_perbaikan}. ` : ''}
+                {r.saran_harapan ? `Harapan: ${r.saran_harapan}` : ''}
+              </p>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* Blok Tanda Tangan Khusus Cetak PDF */}
+      <div className="hidden print:grid grid-cols-2 gap-8 mt-8 pt-4 text-center text-xs text-slate-800">
+        <div>
+          <p>Mengetahui,</p>
+          <p className="font-bold mt-1">Ketua Komite Sekolah</p>
+          <div className="h-16" />
+          <p className="font-bold underline">( ........................................ )</p>
+        </div>
+        <div>
+          <p id="print-sign-date">{signDateStr}</p>
+          <p className="font-bold mt-1">Kepala SDN Bendunganjati</p>
+          <div className="h-16" />
+          <p className="font-bold underline">( ........................................ )</p>
+        </div>
+      </div>
+
+      <p className="text-xs text-slate-500 text-center italic">
+        Rumus: IKM = (Total skor diperoleh / Total skor maksimal) × 100. Jawaban &ldquo;Tidak
+        Tahu/Tidak Pernah Mengalami&rdquo; dikecualikan dari perhitungan.
+      </p>
+
+      {/* Modal Edit Data Responden */}
+      <EditResponseModal
+        response={editingItem}
+        isSaving={isSavingEdit}
+        onClose={() => setEditingItem(null)}
+        onSave={handleSaveEdit}
+      />
+    </section>
+  );
+};

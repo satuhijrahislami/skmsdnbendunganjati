@@ -1,0 +1,172 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isPrimaryAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'satuhijrahislami@gmail.com';
+    }
+
+    function isAdmin() {
+      return isPrimaryAdmin() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidScore(val) {
+      return val is int && val >= 0 && val <= 4;
+    }
+
+    function isValidScoresMap(scores) {
+      return scores is map
+        && scores.keys().hasAll(['u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9', 'u10'])
+        && scores.keys().hasOnly(['u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9', 'u10'])
+        && isValidScore(scores.u1)
+        && isValidScore(scores.u2)
+        && isValidScore(scores.u3)
+        && isValidScore(scores.u4)
+        && isValidScore(scores.u5)
+        && isValidScore(scores.u6)
+        && isValidScore(scores.u7)
+        && isValidScore(scores.u8)
+        && isValidScore(scores.u9)
+        && isValidScore(scores.u10);
+    }
+
+    function isValidResponse(data) {
+      return data.keys().hasAll([
+          'nama', 'status', 'kelas', 'scores', 'penilaian_umum',
+          'saran_puas', 'saran_perbaikan', 'saran_harapan',
+          'waktu', 'isSample', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'nama', 'status', 'kelas', 'scores', 'penilaian_umum',
+          'saran_puas', 'saran_perbaikan', 'saran_harapan',
+          'waktu', 'isSample', 'createdAt', 'updatedAt'
+        ])
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 100
+        && data.status in [
+          'Orang tua/wali murid',
+          'Masyarakat sekitar',
+          'Tokoh masyarakat',
+          'Pengguna layanan lainnya'
+        ]
+        && data.kelas in [
+          'Kelas 1', 'Kelas 2', 'Kelas 3', 'Kelas 4', 'Kelas 5', 'Kelas 6', 'Tidak berlaku'
+        ]
+        && isValidScoresMap(data.scores)
+        && data.penilaian_umum in [
+          'Sangat baik', 'Baik', 'Cukup', 'Kurang baik', 'Sangat kurang'
+        ]
+        && data.saran_puas is string && data.saran_puas.size() <= 1000
+        && data.saran_perbaikan is string && data.saran_perbaikan.size() <= 1000
+        && data.saran_harapan is string && data.saran_harapan.size() <= 1000
+        && data.waktu is string && data.waktu.size() >= 1 && data.waktu.size() <= 64
+        && data.isSample is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolSetting(data) {
+      return data.keys().hasAll(['schoolName', 'surveyTitle', 'logoData', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['schoolName', 'surveyTitle', 'logoData', 'updatedAt', 'updatedBy'])
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 120
+        && data.surveyTitle is string && data.surveyTitle.size() >= 1 && data.surveyTitle.size() <= 200
+        && data.logoData is string && data.logoData.size() <= 200000
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['email', 'role', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role == 'admin'
+        && data.createdAt is timestamp;
+    }
+
+    // Connection check document
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // Responses collection: public create with strict schema; admin-only read/update/delete
+    match /responses/{responseId} {
+      allow get: if isValidId(responseId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(responseId)
+        && isValidResponse(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().isSample == false || isAdmin());
+      allow update: if isValidId(responseId)
+        && isAdmin()
+        && isValidResponse(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nama', 'status', 'kelas', 'penilaian_umum', 'saran_perbaikan', 'updatedAt'
+        ]);
+      allow delete: if isValidId(responseId) && isAdmin();
+    }
+
+    // School settings (logo, title): public get for survey header, admin-only write
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'school';
+      allow list: if isAdmin();
+      allow create: if isValidId(settingId)
+        && settingId == 'school'
+        && isAdmin()
+        && isValidSchoolSetting(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId)
+        && settingId == 'school'
+        && isAdmin()
+        && isValidSchoolSetting(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'schoolName', 'surveyTitle', 'logoData', 'updatedAt', 'updatedBy'
+        ]);
+      allow delete: if isValidId(settingId) && settingId == 'school' && isAdmin();
+    }
+
+    // Admins collection
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isPrimaryAdmin());
+      allow list: if isPrimaryAdmin();
+      allow create: if isValidId(userId)
+        && isPrimaryAdmin()
+        && isValidAdminDoc(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(userId)
+        && isPrimaryAdmin()
+        && isValidAdminDoc(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+      allow delete: if isValidId(userId) && isPrimaryAdmin();
+    }
+  }
+}

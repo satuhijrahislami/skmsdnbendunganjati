@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "SurveyResponse": {
+      "title": "SurveyResponse",
+      "description": "Respon survei kepuasan masyarakat (SKM) SDN Bendunganjati untuk 10 indikator pelayanan.",
+      "type": "object",
+      "properties": {
+        "nama": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Nama lengkap atau inisial responden"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Orang tua/wali murid",
+            "Masyarakat sekitar",
+            "Tokoh masyarakat",
+            "Pengguna layanan lainnya"
+          ],
+          "description": "Status responden terhadap sekolah"
+        },
+        "kelas": {
+          "type": "string",
+          "enum": [
+            "Kelas 1",
+            "Kelas 2",
+            "Kelas 3",
+            "Kelas 4",
+            "Kelas 5",
+            "Kelas 6",
+            "Tidak berlaku"
+          ],
+          "description": "Kelas putra/putri responden"
+        },
+        "scores": {
+          "type": "object",
+          "description": "Skor indikator U1 sampai U10 (0 = Tidak Tahu, 1-4 = Skor SKM)"
+        },
+        "penilaian_umum": {
+          "type": "string",
+          "enum": [
+            "Sangat baik",
+            "Baik",
+            "Cukup",
+            "Kurang baik",
+            "Sangat kurang"
+          ],
+          "description": "Penilaian umum pelayanan sekolah"
+        },
+        "saran_puas": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Hal yang paling memuaskan"
+        },
+        "saran_perbaikan": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Saran perbaikan pelayanan"
+        },
+        "saran_harapan": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Harapan untuk SDN Bendunganjati"
+        },
+        "waktu": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Label waktu pengisian"
+        },
+        "isSample": {
+          "type": "boolean",
+          "description": "Penanda data uji yang dibuat admin"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat dokumen dibuat"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat dokumen diperbarui"
+        }
+      },
+      "required": [
+        "nama",
+        "status",
+        "kelas",
+        "scores",
+        "penilaian_umum",
+        "saran_puas",
+        "saran_perbaikan",
+        "saran_harapan",
+        "waktu",
+        "isSample",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SchoolSetting": {
+      "title": "SchoolSetting",
+      "description": "Pengaturan identitas dan logo sekolah SDN Bendunganjati.",
+      "type": "object",
+      "properties": {
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "surveyTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "logoData": {
+          "type": "string",
+          "maxLength": 200000,
+          "description": "Data URL atau path logo sekolah terkompresi"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "schoolName",
+        "surveyTitle",
+        "logoData",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Daftar UID admin tambahan yang berwenang mengakses dashboard analisis SKM.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/responses/{responseId}": {
+      "schema": { "$ref": "#/entities/SurveyResponse" },
+      "description": "Koleksi utama respon Survei Kepuasan Masyarakat SDN Bendunganjati"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SchoolSetting" },
+      "description": "Pengaturan logo dan identitas sekolah (dokumen 'school')"
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Daftar admin terverifikasi untuk akses dashboard SKM"
+    }
+  }
+}

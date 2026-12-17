@@ -1,0 +1,6 @@
+{
+  "name": "SKM SDN Bendunganjati",
+  "description": "Aplikasi Survei Kepuasan Masyarakat (SKM) dan Dashboard Analisis Indeks Kepuasan Masyarakat (IKM) SDN Bendunganjati dengan database Firebase Firestore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
